@@ -35,6 +35,8 @@ let local: LocalMatch | null = null;
 let cpuSetup = { foe: 'kairu' as CharId, arena: 'forest' as ArenaId, level: (['easy', 'medium', 'hard'].includes(store.get('level', '')) ? store.get('level', '') : 'medium') as Level };
 let resultShown = false;
 let padSeen = false;
+let usingPad = false;
+addEventListener('pointerdown', () => (usingPad = false));
 const padMenu = new PadMenu();
 let paused = false;
 let lastPhase = '';
@@ -60,8 +62,10 @@ function toast(msg: string, ms = 4000) {
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
-function screen(html: string, actions: Record<string, (el: HTMLElement) => void> = {}) {
-  ui.innerHTML = `<section class="screen">${html}</section>`;
+function screen(html: string, actions: Record<string, (el: HTMLElement) => void> = {}, kind = '') {
+  ui.innerHTML = `<section class="screen ${kind}">${html}</section>`;
+  // With a controller, each screen opens with its main button ready.
+  if (usingPad) ui.querySelector<HTMLElement>('button.primary')?.focus();
   ui.querySelectorAll<HTMLElement>('[data-a]').forEach((b) =>
     b.addEventListener('click', () => {
       audio.unlock();
@@ -111,6 +115,8 @@ function menuFighters() {
   ensureFighters(profile.char, rivalOf(profile.char));
 }
 
+const portrait = (id: CharId) => `${import.meta.env.BASE_URL}portraits/${id}.png`;
+
 function showMenu() {
   mode = 'menu';
   local = null;
@@ -118,35 +124,79 @@ function showMenu() {
   lastPhase = '';
   playing(false);
   scene.reset();
+  scene.showcase = 'pair';
   menuFighters();
   const install = installPrompt ? '<button data-a="install">Install app</button>' : '';
   const iosTip = !canFullscreen() && isTouch() && !isInstalled() ? '<p class="sub">For full screen on iPhone: Share → Add to Home Screen.</p>' : '';
   screen(
-    `<h1>Storm &amp; Flame</h1><p class="sub">3D anime duels</p>
-     <div class="menu"><button class="primary" data-a="cpu">VS CPU</button><button data-a="online">Online battle</button><button data-a="training">Training</button><button data-a="settings">Settings</button></div>
+    `<div class="title"><h1>Storm &amp; Flame</h1><p class="tag">Anime duels</p></div>
+     <div class="menu main"><button class="primary" data-a="cpu">Play · VS CPU</button><button data-a="online">Versus online</button><button data-a="training">Training</button>
+     <button data-a="select">Character select</button><div class="row"><button data-a="settings">Settings</button><button data-a="controls">Controls</button></div></div>
      <div class="row">${fullscreenButton()}${install}</div>${iosTip}`,
     {
       cpu: () => showCpu(),
       online: showOnline,
       training: () => showTraining(),
+      select: () => showSelect(),
       settings: () => showSettings(showMenu),
+      controls: () => showControls(showMenu),
       full: () => { toggleFullscreen(); },
       install: () => { void installPrompt?.prompt(); installPrompt = null; },
     },
+    'home',
+  );
+}
+
+function choose(id: string | undefined) {
+  profile.char = id as CharId;
+  store.set('char', profile.char);
+}
+
+function showSelect() {
+  playing(false);
+  scene.showcase = 'solo';
+  menuFighters();
+  const c = CHARS[profile.char];
+  screen(
+    `<div class="roster-title" style="--c:${c.color}"><small>${c.element}</small><h2>${c.name}</h2><b>${c.title}</b></div>
+     ${charCards(profile.char)}
+     <div class="row"><button data-a="back">Back</button><button class="primary" data-a="go">Fight with ${c.name}</button></div>`,
+    {
+      char: (el) => { choose(el.dataset.v); refocus(el, showSelect); },
+      back: showMenu,
+      go: showCpu,
+    },
+    'select',
+  );
+}
+
+function showControls(back: () => void) {
+  const rows = [
+    ['Move', 'Left stick', 'W A S D', 'Left stick'], ['Punch chain', 'ATK', 'J / left click', 'X'], ['Heavy', 'HEAVY', 'K', 'Y'], ['Kick', 'KICK', 'L', 'B'],
+    ['Jump', 'JUMP', 'Space', 'A'], ['Dodge / break a combo', 'DODGE', 'Shift', 'RB'], ['Block / parry', 'BLOCK', 'F / right click', 'LB'],
+    ['Abilities', 'S1 S2 S3', '1 2 3', 'LT + X Y B'], ['Ultimate', 'ULT', 'R', 'RT'],
+  ];
+  screen(
+    `<h2>Controls</h2><table class="panel"><tr><th></th><th>Touch</th><th>Keyboard</th><th>Xbox pad</th></tr>${rows.map((r) => `<tr>${r.map((c, i) => (i ? `<td>${c}</td>` : `<th>${c}</th>`)).join('')}</tr>`).join('')}</table>
+     <p class="keys"><b>Air combo:</b> punch, punch, punch (the launcher), Jump as it connects, then punch, punch, Heavy.<br>
+     Dodge or block at the last moment, then attack to counter. After two hits, Dodge breaks you free.</p>
+     <button class="primary" data-a="back">Back</button>`,
+    { back },
   );
 }
 
 function showCpu() {
   playing(false);
+  scene.showcase = 'pair';
   const pick = (name: string, value: string, label: string, on: boolean) => `<button class="${on ? 'card sel' : ''}" data-a="${name}" data-v="${value}">${label}</button>`;
   screen(
     `<h2>VS CPU</h2>${charCards(profile.char)}
-     <div class="row">Opponent: ${Object.values(CHARS).map((c) => pick('foe', c.id, c.name, c.id === cpuSetup.foe)).join('')}</div>
+     <div class="row foes">Opponent ${Object.values(CHARS).map((c) => `<button class="card mini ${c.id === cpuSetup.foe ? 'sel' : ''}" style="--c:${c.color}" data-a="foe" data-v="${c.id}" aria-label="${c.name}"><img src="${portrait(c.id)}" alt=""></button>`).join('')}</div>
      <div class="row">Difficulty: ${(['easy', 'medium', 'hard'] as const).map((l) => pick('level', l, l, l === cpuSetup.level)).join('')}</div>
      ${arenaButtons(cpuSetup.arena, true)}
      <div class="row"><button data-a="back">Back</button><button class="primary" data-a="start">Fight</button></div>`,
     {
-      char: (el) => { profile.char = el.dataset.v as CharId; store.set('char', profile.char); refocus(el, showCpu); },
+      char: (el) => { choose(el.dataset.v); refocus(el, showCpu); },
       foe: (el) => { cpuSetup.foe = el.dataset.v as CharId; refocus(el, showCpu); },
       level: (el) => { cpuSetup.level = el.dataset.v as Level; store.set('level', cpuSetup.level); refocus(el, showCpu); },
       arena: (el) => { cpuSetup.arena = el.dataset.v as ArenaId; refocus(el, showCpu); },
@@ -175,7 +225,8 @@ function beginLocal(match: LocalMatch, arena: ArenaId, names: [string, string]) 
   scene.setArena(arena);
   scene.reset();
   playing(true);
-  hud.setup(names);
+  hud.setup(names, [a.char, b.char]);
+  if (match.kind === 'cpu') hud.intro(names, [a.char, b.char]);
 }
 
 function startCpu() {
@@ -193,6 +244,7 @@ function showCpuResult(match: LocalMatch) {
        <p class="sub">Rounds ${match.score[0]} – ${match.score[1]} · CPU ${match.level}</p>
        <div class="row"><button class="primary" data-a="rematch">Rematch</button><button data-a="change">Change fighters</button><button data-a="quit">Main menu</button></div>`,
       { rematch: startCpu, change: () => { local = null; mode = 'menu'; showCpu(); }, quit: showMenu },
+      'result',
     );
   }, 1600);
 }
@@ -252,9 +304,9 @@ function showOnline() {
 
 const charCards = (selected: CharId) => {
   const s = CHARS[selected];
-  return `<div class="cards">${Object.values(CHARS).map((c) => `<button class="card ${c.id === selected ? 'sel' : ''}" style="--c:${c.color}" data-a="char" data-v="${c.id}">
-     <b>${c.name}</b><small>${c.element}</small></button>`).join('')}</div>
-   <div class="detail" style="--c:${s.color}"><div><b>${s.title}</b><small>${['s1', 's2', 's3', 'ult'].map((k) => MOVES[s.id][k]!.name).join(' · ')}</small></div>
+  return `<div class="cards">${Object.values(CHARS).map((c) => `<button class="card ${c.id === selected ? 'sel' : ''}" style="--c:${c.color}" data-a="char" data-v="${c.id}" aria-label="${c.name}, ${c.element}">
+     <img src="${portrait(c.id)}" alt="" width="220" height="220"><b>${c.name}</b></button>`).join('')}</div>
+   <div class="detail" style="--c:${s.color}"><div><b>${s.title} · ${s.element}</b><small>${s.bio}</small><small class="moves">${['s1', 's2', 's3', 'ult'].map((k) => MOVES[s.id][k]!.name).join(' · ')}</small></div>
      <div>${Object.entries(s.stats).map(([k, v]) => `<span class="stat">${k}<i style="width:${v * 10}%"></i></span>`).join('')}</div></div>`;
 };
 
@@ -288,7 +340,8 @@ function onLobby(s: LobbyState) {
       paused = false;
       playing(true);
     } else if (!paused && ui.innerHTML && !controls.enabled) playing(true);
-    hud.setup([a.name, b.name]);
+    hud.setup([a.name, b.name], [a.char, b.char]);
+    if (lastPhase === 'lobby' && s.phase === 'countdown') hud.intro([a.name, b.name], [a.char, b.char]);
     lastPhase = s.phase;
   }
 }
@@ -362,6 +415,7 @@ function showResult(winner: number, reason: string) {
         },
         quit: () => { online.leave(); showMenu(); },
       },
+      'result',
     );
   }, delay);
 }
@@ -404,7 +458,7 @@ function pauseMenu() {
   const dummy = local?.dummy;
   const middle = mode === 'online' ? '<p class="sub">Online matches keep running.</p>'
     : mode === 'cpu' ? '<button data-a="restart">Restart match</button>'
-    : `<div class="row">Dummy:${(['idle', 'block', 'fight'] as const).map((m) => `<button class="${dummy === m ? 'card sel' : ''}" data-a="dummy" data-v="${m}">${m}</button>`).join('')}</div>`;
+    : `<p class="keys">${Object.values(MOVES[local!.world.fighters[0].char]).map((m) => `${m.name} ${m.dmg}`).join(' · ')}</p><div class="row">Dummy:${(['idle', 'block', 'fight'] as const).map((m) => `<button class="${dummy === m ? 'card sel' : ''}" data-a="dummy" data-v="${m}">${m}</button>`).join('')}</div>`;
   screen(
     `<h2>${mode === 'online' ? 'Menu' : 'Paused'}</h2>${middle}
      <div class="menu"><button class="primary" data-a="resume">Resume</button>${fullscreenButton()}<button data-a="settings">Settings</button><button data-a="quit">${mode === 'online' ? 'Forfeit and leave' : 'Main menu'}</button></div>`,
@@ -427,9 +481,9 @@ function showSettings(back: () => void) {
       <label>Effects volume</label><input id="sfx" type="range" min="0" max="1" step="0.05" value="${audio.sfxVolume}">
       <label>Music volume</label><input id="music" type="range" min="0" max="1" step="0.05" value="${audio.musicVolume}">
       <label>Full screen on phone</label><select id="fs">${['on', 'off'].map((v) => `<option ${v === store.get('fullscreen', 'on') ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <label>Performance readout</label><select id="perf">${['off', 'on'].map((v) => `<option ${v === store.get('perf', 'off') ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <label>Screen shake</label><select id="shake">${['off', 'on'].map((v) => `<option ${v === store.get('shake', 'off') ? 'selected' : ''}>${v}</option>`).join('')}</select>
      </div>
-     <p class="keys">Xbox controller: left stick move · right stick camera · X punch · Y heavy · B kick · A jump · RB dodge · LB block · LT + X / Y / B abilities · RT ultimate · Menu button pause</p>
      <button class="primary" data-a="save">Done</button>`,
     {
       save: () => {
@@ -442,6 +496,9 @@ function showSettings(back: () => void) {
         audio.apply();
         const shake = ui.querySelector<HTMLSelectElement>('#shake')!.value;
         store.set('shake', shake);
+        const perf = ui.querySelector<HTMLSelectElement>('#perf')!.value;
+        store.set('perf', perf);
+        showPerf = perf === 'on';
         scene.shakeEnabled = shake === 'on';
         store.set('fullscreen', ui.querySelector<HTMLSelectElement>('#fs')!.value);
         back();
@@ -462,10 +519,23 @@ addEventListener('pointerdown', () => audio.unlock());
 // Read-only hook for automated tests: open the game with ?debug.
 if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { __fg: { online, scene, local: () => local } });
 
+/** Damage of the most recent combo, for practice. */
+const drill = { hits: 0, dmg: 0 };
+
 function playEvents(events: GameEvent[], view: FrameView) {
   for (const e of events) {
+    if (e.e === 'hit' && e.p === view.me) {
+      if (view.fighters[view.me]!.combo <= 1) drill.hits = drill.dmg = 0;
+      drill.hits++;
+      drill.dmg += e.dmg ?? 0;
+    }
+    if (e.e === 'cast' && e.move === 'ult') {
+      const f = view.fighters[e.p]!;
+      hud.cutIn(f.char, MOVES[f.char].ult!.name, e.p);
+    }
+    if (e.e === 'cast' || (e.e === 'hit' && (e.dmg ?? 0) >= 90)) hud.speedLines();
     scene.handleEvent(e, view.fighters);
-    audio.play(e.e, e.e === 'hit' ? Math.min(1, (e.dmg ?? 40) / 100 + 0.3) : 1);
+    audio.play(e.e === 'swing' && CHARS[view.fighters[e.p]!.char].element === 'blade' ? 'slash' : e.e, e.e === 'hit' ? Math.min(1, (e.dmg ?? 40) / 100 + 0.3) : 1);
   }
 }
 
@@ -490,7 +560,10 @@ function handlePad(dt: number) {
     padSeen = true;
     toast('Controller connected — see Settings for buttons', 4000);
   }
-  if (keys.size) audio.unlock();
+  if (keys.size) {
+    audio.unlock();
+    usingPad = true;
+  }
   controls.padLook(dt);
   if (keys.has(Pad.Start) && mode !== 'menu') {
     if (controls.enabled) pauseMenu();
@@ -498,9 +571,18 @@ function handlePad(dt: number) {
   } else if (!controls.enabled) padMenu.navigate(ui, keys);
 }
 
+let showPerf = false;
+let due = 0;
+let cpuMs = 0;
+
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (document.hidden) { last = now; return; }
+  // Never draw faster than 60 a second, and menus at 30: less heat and battery on 120 Hz screens.
+  const interval = 1000 / (controls.enabled || local || mode === 'online' ? 60 : 30);
+  if (now < due - 2) return;
+  due = Math.max(due + interval, now);
+  const started = performance.now();
   const dt = Math.min(0.1, (now - last) / 1000);
   last = now;
   acc += dt;
@@ -522,7 +604,7 @@ function frame(now: number) {
     events = local.takeEvents();
     if (local.kind === 'training') {
       hud.setRounds(null);
-      info = `Training · dummy: ${local.dummy} · ${info}`;
+      info = `Training · dummy: ${local.dummy} · last combo ${drill.hits} hits, ${drill.dmg} damage · ${info}`;
     }
     else {
       seconds = Math.ceil(local.timer / TICK_RATE);
@@ -580,13 +662,19 @@ function frame(now: number) {
     playEvents(events, view);
     if (!announce && now < calloutUntil) announce = callout;
     hud.setHints(padSeen);
+    if (showPerf) {
+      const r = scene.stats();
+      info += ` · ${(1000 / Math.max(1, scene.adaptive.fps)).toFixed(1)} ms frame · ${cpuMs.toFixed(1)} ms work · ${r.calls} draws · ${r.triangles} tris · ${r.particles} particles · ${r.preset}`;
+    }
     hud.update(view.fighters, view.me, seconds, info, announce);
   }
   scene.render(view, dt);
+  cpuMs += (performance.now() - started - cpuMs) * 0.05;
 }
 
 scene.setPreset(store.get('quality', 'auto') as Preset | 'auto');
 scene.shakeEnabled = store.get('shake', 'off') === 'on';
+showPerf = store.get('perf', 'off') === 'on';
 showMenu();
 requestAnimationFrame(frame);
 

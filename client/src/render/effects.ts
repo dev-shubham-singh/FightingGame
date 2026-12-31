@@ -1,9 +1,25 @@
 import * as THREE from 'three';
 
+/** A flat star with long and short points: the classic anime contact spark. */
+function starGeometry() {
+  const points = 8;
+  const pos: number[] = [];
+  for (let i = 0; i < points; i++) {
+    const a = (i / points) * Math.PI * 2 + 0.2;
+    const len = i % 2 ? 0.55 : 1;
+    pos.push(Math.cos(a) * len, Math.sin(a) * len, 0);
+    pos.push(Math.cos(a + 0.22) * 0.13, Math.sin(a + 0.22) * 0.13, 0);
+    pos.push(Math.cos(a - 0.22) * 0.13, Math.sin(a - 0.22) * 0.13, 0);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return g;
+}
+
 /** Pooled visual effects: one particle buffer, plus recycled rings, bolts, beams and flashes. */
 const MAX = 2600;
 
-interface Timed { obj: THREE.Mesh | THREE.LineSegments; life: number; max: number; kind: 'ring' | 'bolt' | 'beam' | 'flash'; size: number; }
+interface Timed { obj: THREE.Mesh | THREE.LineSegments; life: number; max: number; kind: 'ring' | 'bolt' | 'beam' | 'flash' | 'spark' | 'slash'; size: number; }
 
 export class Effects {
   readonly group = new THREE.Group();
@@ -19,11 +35,13 @@ export class Effects {
   private next = 0;
   private points: THREE.Points;
   private timed: Timed[] = [];
-  private free: Record<Timed['kind'], THREE.Mesh[] | THREE.LineSegments[]> = { ring: [], bolt: [], beam: [], flash: [] };
+  private free: Record<Timed['kind'], THREE.Mesh[] | THREE.LineSegments[]> = { ring: [], bolt: [], beam: [], flash: [], spark: [], slash: [] };
   private geo = {
     ring: new THREE.RingGeometry(0.82, 1, 40),
     beam: new THREE.CylinderGeometry(1, 1, 1, 14, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5),
     flash: new THREE.IcosahedronGeometry(1, 2),
+    spark: starGeometry(),
+    slash: new THREE.RingGeometry(0.62, 1, 28, 1, 0, Math.PI * 1.15),
   };
 
   constructor() {
@@ -112,6 +130,27 @@ export class Effects {
     }
   }
 
+  /** Contact spark, turned to face the camera. */
+  spark(x: number, y: number, z: number, color: string, size: number, facing: THREE.Quaternion) {
+    for (const [c, s] of [[color, size], ['#ffffff', size * 0.55]] as const) {
+      const m = this.take('spark', () => new THREE.Mesh(this.geo.spark, this.mat(c)));
+      m.position.set(x, y, z);
+      m.quaternion.copy(facing);
+      m.rotateZ(Math.random() * Math.PI);
+      (m.material as THREE.MeshBasicMaterial).depthTest = false;
+      this.add(m, 'spark', c, 0.16, s);
+    }
+  }
+
+  /** A sweeping crescent for blades and big swings. `tilt` leans the arc. */
+  slash(x: number, y: number, z: number, yaw: number, tilt: number, color: string, size: number) {
+    const m = this.take('slash', () => new THREE.Mesh(this.geo.slash, this.mat(color)));
+    m.position.set(x, y, z);
+    m.rotation.set(-Math.PI / 2 + tilt, 0, yaw - Math.PI * 1.07, 'YXZ');
+    this.add(m, 'slash', color, 0.18, size);
+    m.userData.yaw = m.rotation.y;
+  }
+
   /** Jagged lightning from a to b. */
   bolt(a: THREE.Vector3, b: THREE.Vector3, color: string, jitter = 0.35) {
     const segs = 10;
@@ -156,6 +195,12 @@ export class Effects {
       const mat = t.obj.material as THREE.MeshBasicMaterial;
       mat.opacity = 1 - k * k;
       if (t.kind === 'ring') t.obj.scale.setScalar(0.3 + t.size * (1 - (1 - k) ** 3));
+      else if (t.kind === 'spark') t.obj.scale.setScalar(t.size * (0.45 + 0.75 * (1 - (1 - k) ** 3)));
+      else if (t.kind === 'slash') {
+        t.obj.scale.setScalar(t.size * (0.85 + 0.3 * k));
+        t.obj.rotation.z += dt * 9;
+        mat.opacity = (1 - k) * 0.85;
+      }
       else if (t.kind === 'flash') {
         t.obj.scale.setScalar(t.size * (0.4 + k));
         mat.opacity = (1 - k) * 0.5;
@@ -170,6 +215,12 @@ export class Effects {
         this.timed.splice(i, 1);
       }
     }
+  }
+
+  active() {
+    let n = this.timed.length;
+    for (let i = 0; i < MAX; i++) if (this.life[i]! > 0) n++;
+    return n;
   }
 
   clear() {

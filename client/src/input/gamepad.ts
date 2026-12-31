@@ -66,11 +66,12 @@ export class PadMenu {
       cur.stepUp(side * 2);
       return;
     }
-    const step = keys.has(Pad.Down) || side === 1 ? 1 : keys.has(Pad.Up) || side === -1 ? -1 : 0;
-    if (step) {
-      i = i < 0 ? 0 : (i + step + items.length) % items.length;
-      items[i]!.focus();
-      items[i]!.scrollIntoView({ block: 'nearest' });
+    const vertical = keys.has(Pad.Down) ? 1 : keys.has(Pad.Up) ? -1 : 0;
+    if (vertical || side) {
+      // Left/right steps through the buttons; up/down jumps a whole row.
+      const next = i < 0 ? items[0]! : vertical ? rowAway(items, cur!, vertical) : items[(i + side + items.length) % items.length]!;
+      next.focus();
+      next.scrollIntoView({ block: 'nearest' });
     } else if (keys.has(Pad.A)) {
       if (i < 0) (root.querySelector<HTMLElement>('button.primary') ?? items[0]!).focus();
       else cur!.click();
@@ -78,4 +79,17 @@ export class PadMenu {
       root.querySelector<HTMLElement>('[data-a=back], [data-a=cancel], [data-a=resume], [data-a=save]')?.click();
     }
   }
+}
+
+/** The control in the next row up or down that sits closest sideways, wrapping at the ends. */
+function rowAway(items: HTMLElement[], from: HTMLElement, dir: number): HTMLElement {
+  const centre = (e: HTMLElement) => { const r = e.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+  const here = centre(from);
+  const all = items.map((e) => ({ e, ...centre(e) }));
+  let pool = all.filter((c) => (c.y - here.y) * dir > 12);
+  const wrapped = !pool.length;
+  if (wrapped) pool = all.filter((c) => c.e !== from);
+  if (!pool.length) return from;
+  const edge = (dir > 0 ? Math.min : Math.max)(...pool.map((c) => c.y));
+  return pool.filter((c) => Math.abs(c.y - edge) <= 12).sort((a, b) => Math.abs(a.x - here.x) - Math.abs(b.x - here.x))[0]!.e;
 }

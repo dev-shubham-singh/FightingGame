@@ -113,6 +113,6 @@ export class LocalMatch {
       return { ...f, x: mix(p.x, f.x), y: mix(p.y, f.y), z: mix(p.z, f.z), yaw: p.yaw + turn * alpha };
     }) as World['fighters'];
     const [a, b] = fighters;
-    return { fighters, ticks: [a.t + alpha, b.t + alpha], projectiles: this.world.projectiles, me: 0 };
+    return { fighters, ticks: [a.t + (a.stop ? 0 : alpha), b.t + (b.stop ? 0 : alpha)], projectiles: this.world.projectiles, me: 0 };
   }
 }

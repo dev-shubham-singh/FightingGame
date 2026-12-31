@@ -43,6 +43,13 @@ export class GameScene {
   shakeEnabled = false;
   private time = 0;
   private beams = new Map<number, number>();
+  /** Brief camera push-in on heavy impacts, 0 to 1. */
+  private punch = 0;
+  private koTime = 0;
+  private air = 0;
+  private airColor = new THREE.Color();
+  /** Which fighters the menu shows. */
+  showcase: 'pair' | 'solo' = 'pair';
   /** Player-controlled camera offset. */
   look = { yaw: 0, pitch: 0 };
 
@@ -103,13 +110,18 @@ export class GameScene {
 
   async setFighters(a: CharId, b: CharId) {
     const token = ++this.loadToken;
-    const rigs = await Promise.all([createRig(a), createRig(b)]);
+    const rigs = await Promise.all([createRig(a, CHARS[a].color), createRig(b, CHARS[b].color)]);
     if (token !== this.loadToken) return;
-    for (const actor of this.actors) if (actor) this.scene.remove(actor.rig.object);
+    for (const actor of this.actors) {
+      if (!actor) continue;
+      this.scene.remove(actor.rig.object);
+      actor.rig.material.dispose();
+      actor.rig.face.dispose();
+    }
     this.actors = rigs.map((rig, i) => {
       rig.outlines.forEach((o) => (o.visible = this.quality.outline));
       this.scene.add(rig.object);
-      return { char: i ? b : a, rig, anim: new Animator(rig), aura: 0 };
+      return { char: i ? b : a, rig, anim: new Animator(rig, i ? b : a), aura: 0 };
     });
     void this.debris.load();
   }
@@ -121,6 +133,7 @@ export class GameScene {
     this.arena?.breakables.forEach((b) => { b.broken = false; b.mesh.visible = true; });
     this.look.yaw = this.look.pitch = 0;
     this.snapCamera = true;
+    this.punch = 0;
   }
 
   color(i: number) {
@@ -157,6 +170,14 @@ export class GameScene {
         for (let i = 0; i < 3; i++) fx.ring(x, y + i * 0.6, z, i % 2 ? '#d8ffe9' : c, r * (1 + i * 0.35), 0.35 + i * 0.1);
         return fx.burst(x, y, z, '#bfffdc', n * 4, r * 4, 0.3, 0.35);
       }
+      if (element === 'blade') {
+        for (let i = 0; i < 4; i++) fx.slash(x, y + 0.4 + i * 0.25, z, Math.random() * 7, (Math.random() - 0.5) * 2, i % 2 ? '#ffd0dc' : c, r * (0.6 + i * 0.22));
+        return fx.burst(x, y + 0.6, z, '#ff9ab4', n * 6, r * 2.2, 0.35, 1.1, 2);
+      }
+      if (element === 'shadow') {
+        fx.burst(x, y, z, '#4a1a9a', n * 8, r * 2.4, 0.9, 0.8, -2);
+        return fx.burst(x, y, z, '#c08aff', n * 3, r * 3.4, 0.3, 0.45);
+      }
       if (element === 'ice') {
         fx.burst(x, y, z, '#ffffff', n * 4, r * 2.2, 0.3, 0.9, 6);
         return fx.burst(x, y, z, '#8fe0ff', n * 5, r * 3, 0.45, 0.6, 9);
@@ -168,7 +189,10 @@ export class GameScene {
         const big = (e.dmg ?? 0) >= 80;
         fx.flash(e.x, e.y, e.z, '#ffffff', big ? 0.8 : 0.4);
         fx.burst(e.x, e.y, e.z, c, big ? 40 : 16, big ? 10 : 6);
+        fx.spark(e.x, e.y, e.z, c, big ? 1.5 : 0.7, this.camera.quaternion);
         if (big) {
+          this.punch = Math.min(1, this.punch + 0.6);
+          fx.ring(e.x, e.y, e.z, '#ffffff', 1.5, 0.22);
           fx.ring(e.x, 0, e.z, c, 3);
           arcs(e.x, e.y, e.z, 5, 1.6);
           this.shake = Math.min(0.6, this.shake + 0.35);
@@ -177,6 +201,7 @@ export class GameScene {
         break;
       }
       case 'block':
+        fx.spark(e.x, e.y, e.z, '#8fd0ff', 0.6, this.camera.quaternion);
         fx.burst(e.x, e.y, e.z, '#bfe4ff', 12, 5, 0.2);
         break;
       case 'parry':
@@ -199,9 +224,18 @@ export class GameScene {
         fx.flash(e.x, 1, e.z, c, 1.2, 0.25);
         arcs(e.x, 0.2, e.z, 7, 2);
         break;
+      case 'swing': {
+        const mv = MOVES[this.actors[e.p]?.char ?? 'raizen'][e.move ?? 'l1'];
+        const blade = element === 'blade';
+        if (!mv || (!blade && !['kick', 'heavy', 'upper', 'slam', 'dash'].includes(mv.anim))) break;
+        const tilt = mv.anim === 'slashB' ? -0.5 : mv.anim === 'cleave' || mv.anim === 'slam' || mv.anim === 'upper' ? 1.4 : 0.35;
+        fx.slash(f.x + Math.sin(f.yaw) * 0.35, f.y + 1.15, f.z + Math.cos(f.yaw) * 0.35, f.yaw, tilt, blade ? c : '#dfe8ff', blade ? mv.range * 0.75 : 1.05);
+        break;
+      }
       case 'cast':
         fx.ring(e.x, 0, e.z, c, e.move === 'ult' ? 5 : 1.8, e.move === 'ult' ? 0.8 : 0.4);
         if (e.move === 'ult') {
+          this.punch = 1;
           fx.burst(e.x, 1, e.z, c, 90, 7, 0.55, 0.9, -5);
           this.shake = 0.4;
         }
@@ -254,9 +288,15 @@ export class GameScene {
       (orb.material as THREE.MeshBasicMaterial).blending = rock ? THREE.NormalBlending : THREE.AdditiveBlending;
       (orb.material as THREE.MeshBasicMaterial).color.set(c);
       orb.position.set(p.x, p.y, p.z);
-      orb.scale.setScalar(big ? 0.8 : MOVES[owner][p.move]!.radius! * 0.6);
-      orb.rotation.x += dt * 9;
-      orb.rotation.y += dt * 7;
+      const size = big ? 0.8 : MOVES[owner][p.move]!.radius! * 0.6;
+      orb.scale.setScalar(size);
+      // Sword waves are thin upright crescents rather than balls.
+      if (CHARS[owner].element === 'blade') orb.scale.set(size * 0.25, size * 2.2, size * 0.7);
+      if (CHARS[owner].element === 'blade') orb.rotation.set(0, Math.atan2(p.vx, p.vz), 0.3);
+      else {
+        orb.rotation.x += dt * 9;
+        orb.rotation.y += dt * 7;
+      }
       const col = new THREE.Color(c);
       const n = Math.ceil((big ? 14 : 4) * this.effects.density);
       for (let i = 0; i < n; i++) {
@@ -322,9 +362,21 @@ export class GameScene {
     void i;
   }
 
+  /** A few drifting petals, snowflakes or motes around the camera's focus. */
+  private atmosphere(dt: number) {
+    this.air += dt * 14 * this.effects.density;
+    const [color, fall, drift, size] = this.arenaId === 'forest' ? ['#ff8fc0', 0.55, 0.7, 0.14] : this.arenaId === 'mountain' ? ['#cfe4ff', 0.8, 1.2, 0.09] : ['#e8a860', 0.05, 2.2, 0.08];
+    const col = this.airColor.set(color as string);
+    for (; this.air >= 1; this.air--) {
+      this.effects.particle(this.camLook.x + (Math.random() - 0.5) * 20, 1 + Math.random() * 5, this.camLook.z + (Math.random() - 0.5) * 20, col,
+        (drift as number) * (0.5 + Math.random()), -(fall as number), Math.random() - 0.5, 3, size as number);
+    }
+  }
+
   render(view: FrameView | null, dt: number) {
     this.time += dt;
-    const change = this.adaptive.sample(dt);
+    // Menus are deliberately capped at 30, so only matches are judged.
+    const change = view ? this.adaptive.sample(dt) : null;
     if (change === 'rescale') this.resize();
     else if (change === 'downgrade' && this.auto && this.preset !== 'low') {
       this.preset = this.preset === 'high' ? 'medium' : 'low';
@@ -332,35 +384,49 @@ export class GameScene {
       this.applyQuality();
     }
     this.arena?.update(this.time);
+    this.atmosphere(dt);
 
     if (view) {
+      for (const a of this.actors) if (a) a.rig.object.visible = true;
+      this.koTime = view.fighters.some((f) => f.act === 'ko') ? this.koTime + dt : 0;
       view.fighters.forEach((f, i) => {
         const a = this.actors[i];
         if (!a) return;
         a.rig.object.position.set(f.x, f.y, f.z);
         a.rig.object.rotation.y = f.yaw;
-        a.anim.update(f, view.ticks[i]!, dt, this.time);
+        // Hit-stop freezes the pose, apart from a tiny shudder on the one being hit.
+        if (f.stop > 0 && (f.act === 'hit' || f.act === 'down' || f.act === 'ko')) a.rig.object.position.x += Math.sin(this.time * 110) * 0.035;
+        a.anim.update(f, view.ticks[i]!, f.stop > 0 ? dt * 0.12 : dt, this.time, view.fighters[1 - i]!.act === 'ko' && f.act === 'idle');
         this.actorFx(i, f, a, dt);
       });
       this.syncProjectiles(view.projectiles, dt);
       this.followCamera(view, dt);
     } else {
-      // Menu: slow orbit around the arena.
-      const t = this.time * 0.12;
+      // Menu: the chosen fighter large, with a gentle drifting camera. UI sits to one side.
+      const t = this.time * 0.25;
+      const solo = this.showcase === 'solo';
       for (const [i, a] of this.actors.entries()) {
         if (!a) continue;
-        a.rig.object.position.set(i ? 2.6 : -2.6, 0, 0);
-        a.rig.object.rotation.y = i ? -0.9 : 0.9;
-        a.anim.update({ act: 'idle', vx: 0, vz: 0 } as Fighter, 0, dt, this.time + i);
+        a.rig.object.visible = !solo || i === 0;
+        a.rig.object.position.set(i ? 1.5 : 0, 0, i ? -1.4 : 0);
+        a.rig.object.rotation.y = i ? -0.35 : solo ? 0.3 + Math.sin(t) * 0.25 : 0.2;
+        a.anim.update({ char: a.char, act: 'idle', vx: 0, vz: 0, vy: 0, y: 0 } as Fighter, 0, dt, this.time + i);
       }
       this.syncProjectiles([], dt);
-      this.camPos.lerp(new THREE.Vector3(Math.sin(t) * 2.5, 2.2, 6.4), 0.04);
-      this.camLook.lerp(new THREE.Vector3(0, 1.15, 0), 0.04);
+      const wide = this.camera.aspect > 1.2;
+      // Aim beside the fighters so they stand clear of the menu.
+      const aim = solo ? (wide ? 1.15 : 0) : wide ? -0.85 : 0.6;
+      this.camPos.lerp(new THREE.Vector3(aim + Math.sin(t) * 0.25, 1.55, solo ? 3.7 : 4.7), 0.08);
+      this.camLook.lerp(new THREE.Vector3(aim, solo ? 1.05 : 1.1, 0), 0.08);
     }
 
     this.effects.update(dt);
     this.debris.update(dt);
     this.camera.position.copy(this.camPos);
+    if (this.punch > 0.002) {
+      this.camera.position.lerp(this.camLook, this.punch * 0.13);
+      this.punch *= Math.exp(-5 * dt);
+    }
     if (this.shake > 0.001) {
       // A short, small vertical bump rather than random jitter.
       if (this.shakeEnabled) this.camera.position.y += Math.sin(this.time * 45) * Math.min(this.shake, 0.6) * 0.12;
@@ -408,8 +474,8 @@ export class GameScene {
     const yaw = this.camYaw + this.look.yaw;
     const midX = (me.x + foe.x) / 2;
     const midZ = (me.z + foe.z) / 2;
-    const back = 6.4 + Math.min(dist, 20) * 0.55;
-    const target = new THREE.Vector3(midX - Math.sin(yaw) * back, 3.1 + dist * 0.12 + this.look.pitch * 4, midZ - Math.cos(yaw) * back);
+    const back = 4.3 + Math.min(dist, 20) * 0.6;
+    const target = new THREE.Vector3(midX - Math.sin(yaw) * back, 2.3 + dist * 0.14 + this.look.pitch * 4, midZ - Math.cos(yaw) * back);
     const lookAt = new THREE.Vector3(midX, 1.1 + Math.max(me.y, foe.y) * 0.15, midZ);
     if (this.snapCamera) {
       this.camPos.copy(target);
@@ -417,9 +483,20 @@ export class GameScene {
       this.snapCamera = false;
       return;
     }
-    const k = 1 - Math.exp(-6 * dt);
+    // After a knockout, move in on the winner for their pose.
+    const winner = this.koTime > 1 ? view.fighters.find((f) => f.act !== 'ko') : undefined;
+    if (winner) {
+      target.set(winner.x + Math.sin(winner.yaw) * 3.4, winner.y + 1.6, winner.z + Math.cos(winner.yaw) * 3.4);
+      lookAt.set(winner.x, winner.y + 1.05, winner.z);
+    }
+    const k = 1 - Math.exp(-(winner ? 2.5 : 6) * dt);
     this.camPos.lerp(target, k);
     this.camLook.lerp(lookAt, k);
+  }
+
+  stats() {
+    const { calls, triangles } = this.renderer.info.render;
+    return { calls, triangles, particles: this.effects.active(), preset: this.preset, geometries: this.renderer.info.memory.geometries, textures: this.renderer.info.memory.textures };
   }
 
   /** Camera heading used to turn stick input into world directions. */

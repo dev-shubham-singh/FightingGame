@@ -1,4 +1,4 @@
-import { createWorld, stepWorld, Btn, type Input, type CharId } from '../shared/src/index';
+import { createWorld, stepWorld, Btn, CHARS, hitboxTouches, MOVES, type Input, type CharId } from '../shared/src/index';
 import assert from 'node:assert';
 
 const inp = (b = 0): Input => ({ seq: 0, mx: 0, mz: 0, b });
@@ -50,7 +50,7 @@ console.log('sim tests passed');
 
 // CPU levels must really differ: play full matches between them.
 {
-  const { CpuPlayer, matchResult, TICK_RATE, CHARS } = await import('../shared/src/index');
+  const { CpuPlayer, matchResult, TICK_RATE } = await import('../shared/src/index');
   let seed = 7;
   const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   const duel = (a: 'easy' | 'medium' | 'hard', b: 'easy' | 'medium' | 'hard', rounds = 30) => {
@@ -93,7 +93,7 @@ console.log('sim tests passed');
 }
 
 // A player who never stops attacking cannot trap the other one.
-for (const c of ['raizen', 'kairu', 'marin', 'torvak', 'zephra', 'isfrin'] as const) {
+for (const c of Object.keys(CHARS) as CharId[]) {
   const w = setup(c, 'kairu');
   let streak = 0;
   let worst = 0;
@@ -113,7 +113,7 @@ for (const c of ['raizen', 'kairu', 'marin', 'torvak', 'zephra', 'isfrin'] as co
     streak += w.events.filter((e) => e.e === 'hit' && e.p === 0).length;
     worst = Math.max(worst, streak);
   }
-  assert(worst <= 4, `${c} combo is capped, got ${worst}`);
+  assert(worst <= 5, `${c} combo is capped, got ${worst}`);
 }
 {
   const w = setup();
@@ -126,3 +126,56 @@ for (const c of ['raizen', 'kairu', 'marin', 'torvak', 'zephra', 'isfrin'] as co
   assert(escaped && w.fighters[1].esc > 0, 'dodge breaks out of a combo');
 }
 console.log('combo protection tests passed');
+
+// Hit-stop, air combos, input buffering and hurtboxes.
+{
+  const w = setup();
+  let frozen = 0;
+  for (let t = 0; t < 30; t++) {
+    w.events = [];
+    stepWorld(w, [inp(t === 0 ? Btn.Light : 0), inp()]);
+    if (w.fighters[0].stop > 0 && w.fighters[1].stop > 0) frozen++;
+  }
+  assert(frozen > 0, 'a landed blow freezes both fighters');
+}
+{
+  // Jab, cross, launcher, jump, then keep striking: the defender must be hit in the air.
+  const w = setup('raizen', 'kairu', 1.3);
+  const hits: string[] = [];
+  let jumped = false;
+  for (let t = 0; t < 140; t++) {
+    w.events = [];
+    const [a] = w.fighters;
+    let b = t % 6 === 0 ? Btn.Light : 0;
+    if (a.move === 'l3' && a.landed) { b = t % 2 ? Btn.Jump : 0; jumped = true; }
+    stepWorld(w, [inp(b), inp()]);
+    w.events.forEach((e) => e.e === 'hit' && e.p === 0 && hits.push(e.move!));
+  }
+  assert(jumped && hits.some((m) => m.startsWith('air')), `air combo, got ${hits}`);
+}
+{
+  // A jump pressed just before landing still happens.
+  const w = setup('raizen', 'kairu', 8);
+  let jumps = 0;
+  let pressed = false;
+  for (let t = 0; t < 120; t++) {
+    w.events = [];
+    const a = w.fighters[0];
+    const early = !pressed && a.vy < 0 && a.y < 0.5 && a.y > 0;
+    if (early) pressed = true;
+    stepWorld(w, [inp(t === 0 || early ? Btn.Jump : 0), inp()]);
+    jumps += w.events.filter((e) => e.e === 'jump').length;
+  }
+  assert(jumps === 2, `jump buffer, got ${jumps}`);
+}
+{
+  const w = setup('raizen', 'kairu', 1.5);
+  const [a, b] = w.fighters;
+  assert(hitboxTouches(a, b, MOVES.raizen.l1!), 'punch reaches');
+  b.act = 'down';
+  assert(!hitboxTouches(a, b, MOVES.raizen.l1!), 'punch passes over a downed fighter');
+  b.act = 'idle';
+  b.y = 3;
+  assert(!hitboxTouches(a, b, MOVES.raizen.l1!), 'punch misses a fighter overhead');
+}
+console.log('combat feel tests passed');

@@ -1,4 +1,4 @@
-export type CharId = 'raizen' | 'kairu' | 'marin' | 'torvak' | 'zephra' | 'isfrin';
+export type CharId = 'raizen' | 'kairu' | 'marin' | 'torvak' | 'zephra' | 'isfrin' | 'akane' | 'vesper';
 export type ArenaId = 'mountain' | 'forest' | 'desert';
 
 /** Button bits sent with every input frame. */
@@ -51,6 +51,13 @@ export interface Fighter {
   prevB: number;
   buffer: number;
   bufferT: number;
+  /** Ticks of hit-stop left: both fighters freeze for an instant when a blow lands. */
+  stop: number;
+  /** Buffered jump and dodge presses, in ticks left. */
+  jbuf: number;
+  dbuf: number;
+  /** The current attack has connected, which opens cancel options. */
+  landed: boolean;
 }
 
 export interface Projectile {

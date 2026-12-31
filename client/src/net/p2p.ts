@@ -5,7 +5,7 @@
 import { Peer, type DataConnection, type PeerOptions } from 'peerjs';
 import { RoomCore } from '@fg/shared';
 
-const PREFIX = 'stormflame-v1-';
+const PREFIX = 'stormflame-v2-';
 const QUICK_SLOTS = 5;
 const SILENCE_MS = 6000;
 const TOKEN_KEY = 'fg.seat';

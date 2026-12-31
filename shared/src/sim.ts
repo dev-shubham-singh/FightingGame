@@ -19,11 +19,12 @@ const PERFECT_TICKS = 9;
 const PARRY_TICKS = 8;
 const COUNTER_TICKS = 45;
 /** The hit that reaches this count throws the defender clear and ends the combo. */
-export const COMBO_LIMIT = 4;
+export const COMBO_LIMIT = 5;
 /** A defender must stay free this long before a new combo count starts. */
 const COMBO_RESET_TICKS = 30;
 const RECOVERY_INV = 45;
 const ESCAPE_DELAY = 6;
+const BUFFER_TICKS = 8;
 export const ESCAPE_COOLDOWN = 4 * TICK_RATE;
 
 export function createFighter(char: CharId, side: 0 | 1): Fighter {
@@ -34,7 +35,7 @@ export function createFighter(char: CharId, side: 0 | 1): Fighter {
     yaw: side === 0 ? Math.PI / 2 : -Math.PI / 2,
     hp: CHARS[char].maxHp, energy: 0, guard: MAX_GUARD,
     act: 'idle', move: '', t: 0, stun: 0, inv: 0, counter: 0, combo: 0, comboT: 0,
-    cd: [0, 0, 0, 0], airUsed: false, taken: 0, free: 0, esc: 0, connected: true, prevB: 0, buffer: 0, bufferT: 0,
+    cd: [0, 0, 0, 0], airUsed: false, stop: 0, jbuf: 0, dbuf: 0, landed: false, taken: 0, free: 0, esc: 0, connected: true, prevB: 0, buffer: 0, bufferT: 0,
   };
 }
 
@@ -97,6 +98,7 @@ function startMove(w: World, i: number, id: string): boolean {
   f.yaw = faceYaw(f, foe);
   set(f, 'attack', id);
   f.buffer = 0;
+  f.landed = false;
   return true;
 }
 
@@ -108,6 +110,10 @@ function chooseMove(f: Fighter, pressed: number): string | null {
   if (pressed & Btn.S2) return 's2';
   if (pressed & Btn.S3) return 's3';
   if (air) {
+    // Air string: strike, cross, then the drop. Each follow-up needs the last one to connect.
+    const chained = f.act === 'attack' && f.landed;
+    if (chained && f.move === 'airL') return pressed & Btn.Heavy ? 'airH' : pressed & (Btn.Light | Btn.Kick) ? 'airL2' : null;
+    if (chained && f.move === 'airL2') return pressed & (Btn.Light | Btn.Heavy | Btn.Kick) ? 'airH' : null;
     if (f.airUsed) return null;
     if (pressed & Btn.Heavy) return 'airH';
     if (pressed & (Btn.Light | Btn.Kick)) return 'airL';
@@ -130,6 +136,7 @@ function canCancel(f: Fighter, next: string): boolean {
   const mv = MOVES[f.char][f.move]!;
   if (f.t < mv.startup + mv.active) return false;
   const cur = f.move;
+  if (cur === 'airL' || cur === 'airL2') return next === 'airL2' || next === 'airH';
   if (cur === 'l1') return next === 'l2' || next === 'kick' || next === 'heavy' || next in SPECIAL_SLOT;
   if (cur === 'l2') return next === 'l3' || next === 'kick' || next === 'heavy' || next in SPECIAL_SLOT;
   if (cur === 'l3' || cur === 'kick') return next in SPECIAL_SLOT || (cur === 'kick' && next === 'heavy');
@@ -146,6 +153,18 @@ export function stepFighter(w: World, i: number, input: Input) {
   const def = CHARS[f.char];
   const pressed = input.b & ~f.prevB;
   f.prevB = input.b;
+  const attackBits = pressed & (Btn.Light | Btn.Heavy | Btn.Kick | Btn.S1 | Btn.S2 | Btn.S3 | Btn.Ult);
+  if (pressed & Btn.Jump) f.jbuf = BUFFER_TICKS;
+  if (pressed & Btn.Dodge) f.dbuf = BUFFER_TICKS;
+  // Hit-stop freezes the action but keeps listening, so nothing pressed during it is lost.
+  if (f.stop > 0) {
+    f.stop--;
+    if (attackBits) {
+      f.buffer = attackBits;
+      f.bufferT = 14;
+    }
+    return;
+  }
 
   for (let k = 0; k < 4; k++) if (f.cd[k]! > 0) f.cd[k]!--;
   if (f.inv > 0) f.inv--;
@@ -157,11 +176,14 @@ export function stepFighter(w: World, i: number, input: Input) {
   if (f.act !== 'ko') f.energy = Math.min(MAX_ENERGY, f.energy + 0.035);
   if (f.act !== 'block' && f.act !== 'broken') f.guard = Math.min(MAX_GUARD, f.guard + 0.18);
 
-  const attackBits = pressed & (Btn.Light | Btn.Heavy | Btn.Kick | Btn.S1 | Btn.S2 | Btn.S3 | Btn.Ult);
   if (attackBits) {
     f.buffer = attackBits;
     f.bufferT = 14;
   } else if (f.bufferT > 0 && --f.bufferT === 0) f.buffer = 0;
+  const jump = f.jbuf > 0;
+  const dodge = f.dbuf > 0;
+  if (f.jbuf > 0) f.jbuf--;
+  if (f.dbuf > 0) f.dbuf--;
 
   f.t++;
   const mlen = Math.hypot(input.mx, input.mz);
@@ -179,7 +201,8 @@ export function stepFighter(w: World, i: number, input: Input) {
     case 'down':
     case 'broken':
       // Combo escape: Dodge breaks out of hit stun.
-      if (pressed & Btn.Dodge && f.act !== 'broken' && f.esc === 0 && f.t > ESCAPE_DELAY) {
+      if (dodge && f.act !== 'broken' && f.esc === 0 && f.t > ESCAPE_DELAY) {
+        f.dbuf = 0;
         f.esc = ESCAPE_COOLDOWN;
         f.stun = 0;
         f.buffer = 0;
@@ -218,6 +241,16 @@ export function stepFighter(w: World, i: number, input: Input) {
         const next = chooseMove(f, f.buffer);
         if (next && canCancel(f, next) && startMove(w, i, next)) break;
       }
+      // A launcher that connects can be followed into the air.
+      if (jump && f.landed && f.move === 'l3' && grounded) {
+        f.jbuf = 0;
+        f.vy = JUMP_V;
+        f.vx = Math.sin(f.yaw) * 3;
+        f.vz = Math.cos(f.yaw) * 3;
+        emit(w, 'jump', i, f.x, f.y, f.z);
+        set(f, 'air');
+        break;
+      }
       if (mv.kind === 'teleport' && f.t === mv.startup - 2) {
         const yaw = faceYaw(f, foe);
         emit(w, 'teleport', i, f.x, f.y, f.z);
@@ -236,19 +269,23 @@ export function stepFighter(w: World, i: number, input: Input) {
       f.vz *= 0.75;
       f.yaw = faceYaw(f, foe);
       if (!(input.b & Btn.Block)) set(f, 'idle');
-      else if (pressed & Btn.Dodge) startDodge(w, i, mx, mz, moving);
+      else if (dodge) {
+        f.dbuf = 0;
+        startDodge(w, i, mx, mz, moving);
+      }
       break;
     default: {
       // idle / run / air
       if (grounded) f.airUsed = false;
-      if (pressed & Btn.Dodge && grounded) {
+      if (dodge && grounded) {
+        f.dbuf = 0;
         startDodge(w, i, mx, mz, moving);
         break;
       }
       if (f.buffer) {
         const next = chooseMove(f, f.buffer);
         if (next && startMove(w, i, next)) {
-          if (next === 'airL' || next === 'airH') f.airUsed = true;
+          if (next.startsWith('air')) f.airUsed = true;
           break;
         }
       }
@@ -267,7 +304,8 @@ export function stepFighter(w: World, i: number, input: Input) {
       } else {
         f.yaw += angleDiff(faceYaw(f, foe), f.yaw) * 0.15;
       }
-      if (pressed & Btn.Jump && grounded) {
+      if (jump && grounded) {
+        f.jbuf = 0;
         f.vy = JUMP_V;
         emit(w, 'jump', i, f.x, f.y, f.z);
         set(f, 'air');
@@ -326,6 +364,12 @@ function integrate(w: World, i: number) {
   }
 }
 
+/** Freeze both sides for a moment. Only melee attackers freeze: a thrown shot leaves its caster free. */
+function hitStop(atk: Fighter, def: Fighter, mv: Move, ticks: number) {
+  def.stop = ticks;
+  if (mv.kind === 'melee' || mv.kind === 'teleport') atk.stop = ticks;
+}
+
 /** Apply one hit from attacker `a` to the other fighter. Server only. */
 function applyHit(w: World, a: number, mv: Move, fromX: number, fromZ: number) {
   const atk = w.fighters[a]!;
@@ -367,6 +411,7 @@ function applyHit(w: World, a: number, mv: Move, fromX: number, fromZ: number) {
     } else {
       emit(w, 'block', a, def.x, def.y + 1, def.z);
     }
+    hitStop(atk, def, mv, 4);
     return;
   }
 
@@ -388,6 +433,12 @@ function applyHit(w: World, a: number, mv: Move, fromX: number, fromZ: number) {
   emit(w, 'hit', a, def.x, def.y + 1.1, def.z, { move: mv.id, dmg });
   def.taken++;
   def.free = 0;
+  if (mv.kind === 'melee' || mv.kind === 'teleport') {
+    atk.landed = true;
+    // Air hits hang both fighters so the string can continue.
+    if (atk.y > 0.05 && mv.launch >= 0) atk.vy = Math.max(atk.vy, 3.5);
+  }
+  hitStop(atk, def, mv, mv.multi ? 2 : mv.id === 'ult' ? 14 : mv.dmg >= 80 ? 9 : 5);
   if (def.hp <= 0) {
     set(def, 'ko');
     def.vy = Math.max(def.vy, 6);
@@ -410,10 +461,37 @@ function applyHit(w: World, a: number, mv: Move, fromX: number, fromZ: number) {
   }
 }
 
+/** The defender's body as an upright capsule: lower while dodging, flat when knocked down. */
+export function hurtbox(f: Fighter) {
+  const top = f.act === 'down' || f.act === 'ko' ? 0.6 : f.act === 'dodge' ? 1.1 : 1.8;
+  return { radius: 0.45, bottom: f.y, top: f.y + top };
+}
+
+/**
+ * A melee hitbox is a limb sweeping out from the attacker: a thick horizontal reach at the
+ * move's height, within the move's swing angle. It hits if it touches the hurtbox.
+ */
+export function hitboxTouches(atk: Fighter, def: Fighter, mv: Move): boolean {
+  const body = hurtbox(def);
+  const thick = 0.35;
+  // Air moves and launchers cover more height than a straight punch.
+  const air = atk.y > 0.05;
+  const y = atk.y + (mv.height ?? (air ? 0.7 : 1.15));
+  const tall = air || mv.launch > 0 ? 1.1 : thick;
+  if (y + tall < body.bottom || y - tall > body.top) return false;
+  const dx = def.x - atk.x;
+  const dz = def.z - atk.z;
+  const dist = Math.hypot(dx, dz);
+  // A dodge timed at the last moment still counts as one, even though it has already left reach.
+  const slack = def.act === 'dodge' && def.t <= PERFECT_TICKS ? 0.9 : 0;
+  if (dist - body.radius > mv.range - 0.4 + slack) return false;
+  return dist < 1.2 || Math.abs(angleDiff(Math.atan2(dx, dz), atk.yaw)) < mv.arc;
+}
+
 function resolveAttack(w: World, i: number) {
   const f = w.fighters[i]!;
   const foe = w.fighters[1 - i]!;
-  if (f.act !== 'attack') return;
+  if (f.act !== 'attack' || f.stop > 0) return;
   const mv = MOVES[f.char][f.move]!;
   const k = f.t - mv.startup;
   if (k < 0 || k >= mv.active) return;
@@ -451,8 +529,7 @@ function resolveAttack(w: World, i: number) {
   }
   // Melee strikes connect once per swing unless multi-hit.
   if (mv.multi && !repeat) return;
-  const inCone = dist < mv.range && (dist < 1.2 || Math.abs(angleDiff(Math.atan2(dx, dz), f.yaw)) < mv.arc);
-  if (inCone && dy < 2.0) {
+  if (hitboxTouches(f, foe, mv)) {
     const hpBefore = foe.hp;
     const guardBefore = foe.guard;
     applyHit(w, i, mv, f.x, f.z);

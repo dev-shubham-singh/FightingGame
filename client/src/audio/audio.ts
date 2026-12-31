@@ -70,7 +70,16 @@ export class Audio {
     if (!this.ctx) return;
     switch (name) {
       case 'swing': this.noise(0.12, 0.18, 900, 3000, 'bandpass'); break;
-      case 'hit': this.noise(0.16, 0.6 * power, 2500, 150); this.tone(160, 50, 0.16, 0.7 * power, 'sine'); break;
+      case 'hit': {
+        // Vary pitch per blow, and add a low thud to the heavy ones.
+        const v = 0.85 + Math.random() * 0.3;
+        this.noise(0.12, 0.55 * power, 3200 * v, 180);
+        this.tone(170 * v, 48, 0.15, 0.7 * power, 'sine');
+        this.tone(900 * v, 220, 0.05, 0.18 * power, 'square');
+        if (power > 0.9) { this.noise(0.4, 0.45, 900, 50); this.tone(70, 30, 0.45, 0.6, 'sine'); }
+        break;
+      }
+      case 'slash': this.noise(0.2, 0.3, 2500, 9000, 'bandpass'); this.tone(2400, 900, 0.12, 0.1, 'triangle'); break;
       case 'block': this.tone(520, 300, 0.09, 0.3, 'square'); this.noise(0.07, 0.3, 4000, 900); break;
       case 'parry': case 'perfect': this.tone(1300, 2600, 0.3, 0.35, 'triangle'); this.tone(1950, 3900, 0.3, 0.2, 'sine'); break;
       case 'break': this.noise(0.5, 0.7, 5000, 200); this.tone(700, 80, 0.5, 0.3, 'sawtooth'); break;

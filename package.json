@@ -26,6 +26,10 @@
     "build": "tsc -p . && vite build client",
     "models": "tsx scripts/make-models.ts",
     "test": "tsx scripts/sim-test.ts",
+    "balance": "tsx scripts/balance.ts",
+    "portraits": "node scripts/portraits.mjs",
+    "screens": "node scripts/screens.mjs",
+    "perf": "node scripts/perf.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "test:features": "node tests/features.mjs",
     "icons": "node scripts/make-icons.mjs"

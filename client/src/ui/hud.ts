@@ -1,7 +1,8 @@
-import { Btn, CHARS, MAX_ENERGY, MAX_GUARD, MOVES, ROUNDS_TO_WIN, TICK_RATE, type Fighter } from '@fg/shared';
+import { Btn, CHARS, MAX_ENERGY, MAX_GUARD, MOVES, ROUNDS_TO_WIN, TICK_RATE, type CharId, type Fighter } from '@fg/shared';
 import type { Controls } from '../input/controls';
 
 const el = <T extends HTMLElement = HTMLElement>(root: ParentNode, sel: string) => root.querySelector(sel) as T;
+const portrait = (id: CharId) => `${import.meta.env.BASE_URL}portraits/${id}.png`;
 const SLOTS = ['s1', 's2', 's3', 'ult'] as const;
 const BITS = [Btn.S1, Btn.S2, Btn.S3, Btn.Ult];
 
@@ -9,10 +10,10 @@ export class Hud {
   private text = new Map<Element, string>();
 
   constructor(private root: HTMLElement, private touch: HTMLElement, controls: Controls, onPause: () => void) {
-    const side = (cls: string) => `<div class="pl ${cls}"><div class="name"><span></span><span class="wins"></span></div>
-      <div class="bar hp"><i></i></div><div class="bar en"><i></i></div><div class="bar gd"><i></i></div></div>`;
+    const side = (cls: string) => `<div class="pl ${cls}"><img class="face" alt=""><div class="meters"><div class="name"><span></span><span class="wins"></span></div>
+      <div class="bar hp"><u></u><i></i></div><div class="bar en"><i></i></div><div class="bar gd"><i></i></div><em class="ult">ULTIMATE READY</em></div></div>`;
     root.innerHTML = `<div class="top">${side('left')}<div class="timer">180</div>${side('right')}</div>
-      <div class="info"></div><button class="pause-btn">Menu</button><div class="combo"></div><div class="announce"></div>
+      <div class="info"></div><button class="pause-btn">Menu</button><div class="lines"></div><div class="combo"></div><div class="announce"></div><div class="cutin"></div><div class="intro"></div>
       <div class="abil">${SLOTS.map((_, i) => `<div><span></span><br><small></small><em hidden></em></div>`).join('')}</div>`;
     el(root, '.pause-btn').addEventListener('click', onPause);
 
@@ -35,25 +36,70 @@ export class Hud {
     }
   }
 
-  setup(names: [string, string]) {
-    this.root.querySelectorAll('.pl').forEach((pl, i) => {
+  setup(names: [string, string], chars: [CharId, CharId]) {
+    this.root.querySelectorAll<HTMLElement>('.pl').forEach((pl, i) => {
       this.set(pl.querySelector('.name span')!, names[i]!);
+      const img = pl.querySelector('img')!;
+      if (!img.src.endsWith(`${chars[i]}.png`)) img.src = portrait(chars[i]!);
+      pl.style.setProperty('--c', CHARS[chars[i]!].color);
     });
+  }
+
+  /** Restarts a one-shot CSS animation on an overlay. */
+  private flash(sel: string, html?: string) {
+    const node = el(this.root, sel);
+    if (html !== undefined) node.innerHTML = html;
+    node.classList.remove('show');
+    void node.offsetWidth;
+    node.classList.add('show');
+  }
+
+  /** Versus splash before the first round. */
+  intro(names: [string, string], chars: [CharId, CharId]) {
+    const card = (i: number) => `<div style="--c:${CHARS[chars[i]!].color}"><img src="${portrait(chars[i]!)}" alt=""><b></b></div>`;
+    this.flash('.intro', `${card(0)}<span>VS</span>${card(1)}`);
+    this.root.querySelectorAll('.intro b').forEach((b, i) => (b.textContent = names[i]!));
+  }
+
+  /** The portrait banner that sweeps in for an ultimate. */
+  cutIn(char: CharId, move: string, side: number) {
+    const node = el(this.root, '.cutin');
+    node.style.setProperty('--c', CHARS[char].color);
+    node.classList.toggle('right', side === 1);
+    this.flash('.cutin', `<img src="${portrait(char)}" alt=""><b>${move}</b>`);
+  }
+
+  speedLines() {
+    this.flash('.lines');
   }
 
   update(fighters: [Fighter, Fighter], me: number, seconds: number, info: string, announce: string) {
     this.root.querySelectorAll<HTMLElement>('.pl').forEach((pl, i) => {
       const f = fighters[i]!;
-      el(pl, '.hp i').style.transform = `scaleX(${f.hp / CHARS[f.char].maxHp})`;
+      const hp = `scaleX(${f.hp / CHARS[f.char].maxHp})`;
+      el(pl, '.hp i').style.transform = hp;
+      // The pale bar behind follows late, so the size of each hit can be read.
+      el(pl, '.hp u').style.transform = hp;
+      el(pl, '.ult').classList.toggle('on', f.energy >= MAX_ENERGY && f.cd[3] === 0);
       el(pl, '.en i').style.transform = `scaleX(${f.energy / MAX_ENERGY})`;
       el(pl, '.gd i').style.transform = `scaleX(${f.guard / MAX_GUARD})`;
     });
     this.set(el(this.root, '.timer'), seconds < 0 ? '∞' : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`);
     this.set(el(this.root, '.info'), info);
-    this.set(el(this.root, '.announce'), announce);
+    const banner = el(this.root, '.announce');
+    if (this.text.get(banner) !== announce) {
+      this.set(banner, announce);
+      if (announce) this.flash('.announce');
+    }
     const f = fighters[me]!;
     const trapped = (f.act === 'hit' || f.act === 'down') && f.taken >= 2 && f.esc === 0;
-    this.set(el(this.root, '.combo'), trapped ? 'DODGE to break free!' : f.combo > 1 ? `${f.combo} HITS` : '');
+    const combo = el(this.root, '.combo');
+    const label = trapped ? 'DODGE to break free!' : f.combo > 1 ? `${f.combo} HITS` : '';
+    if (this.text.get(combo) !== label) {
+      this.set(combo, label);
+      combo.classList.toggle('warn', trapped);
+      if (label) this.flash('.combo');
+    }
     el(this.root, '.abil').querySelectorAll<HTMLElement>(':scope > div').forEach((box, i) => {
       const mv = MOVES[f.char][SLOTS[i]!]!;
       const cd = Math.ceil(f.cd[i]! / TICK_RATE);

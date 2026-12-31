@@ -85,7 +85,11 @@ export class CpuPlayer {
     const attacking = me.act === 'attack';
     if (!press && !this.held) {
       if (me.counter > 0 && d < 3 && rnd() < skill.combo) press = Btn.Light;
-      else if (attacking && foe.act === 'hit' && (me.move === 'l1' || me.move === 'l2') && me.t > MOVES[me.char][me.move]!.startup + 2) {
+      else if (me.move === 'l3' && me.landed && attacking && rnd() < skill.combo * 0.2) {
+        press = Btn.Jump;
+      } else if (me.y > 0.5 && foe.y > 0.5 && d < 2.2 && rnd() < skill.combo * 0.25) {
+        press = Btn.Light;
+      } else if (attacking && foe.act === 'hit' && (me.move === 'l1' || me.move === 'l2') && me.t > MOVES[me.char][me.move]!.startup + 2) {
         if (rnd() < skill.combo * 0.35) press = me.move === 'l2' && rnd() < 0.4 ? Btn.Heavy : Btn.Light;
       } else if (--this.wait <= 0) {
         this.wait = skill.think[0] + Math.floor(rnd() * (skill.think[1] - skill.think[0]));

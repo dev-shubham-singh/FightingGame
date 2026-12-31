@@ -201,7 +201,7 @@ try {
   await A.page.click('[data-a=rematch]');
   await B.page.click('[data-a=rematch]');
   const re = await until(A, (s) => s.phase === 'fight');
-  check('rematch restarts with full health', re.fighters[1].hp === 1160);
+  check('rematch restarts with full health', re.fighters[1].hp === 1120);
   const r0 = (await state(B)).fighters[0];
   await hold(A, 'KeyA', 600);
   await sleep(700);

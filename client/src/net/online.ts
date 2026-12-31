@@ -218,7 +218,7 @@ export class Online {
     };
     const fighters = (this.me === 0 ? [self, other] : [other, self]) as [Fighter, Fighter];
     const ticks: [number, number] = [0, 0];
-    ticks[this.me] = self.t + alpha;
+    ticks[this.me] = self.t + (self.stop ? 0 : alpha);
     ticks[foe] = k < 1 && fa.act === fb.act && fa.move === fb.move ? lerp(fa.t, fb.t) : fb.t;
     return { fighters, ticks, projectiles, me: this.me };
   }
