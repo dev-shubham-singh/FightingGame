@@ -55,25 +55,56 @@ function common(p: string, power: number, haste: number): Record<string, Move> {
 
 export const MOVES: Record<CharId, Record<string, Move>> = {
   raizen: {
-    ...common('raizen', 0.94, 0.9),
+    ...common('raizen', 0.98, 0.9),
     s1: m({ id: 's1', name: 'Spark Lance', kind: 'projectile', startup: 14, active: 1, recovery: 18, dmg: 80, speed: 22, radius: 0.55, stun: 24, push: 5, guardDmg: 14, cost: 20, cooldown: 150, anim: 'cast' }),
     s2: m({ id: 's2', name: 'Flash Step', kind: 'teleport', startup: 12, active: 4, recovery: 16, dmg: 95, range: 2.3, stun: 32, push: 8, guardDmg: 22, cost: 25, cooldown: 270, anim: 'kick' }),
     s3: m({ id: 's3', name: 'Thunder Field', kind: 'aoe', startup: 20, active: 4, recovery: 22, dmg: 115, range: 4.2, stun: 34, push: 11, launch: 6, guardDmg: 40, knockdown: true, cost: 35, cooldown: 420, anim: 'burst' }),
     ult: m({ id: 'ult', name: 'Storm Dragon', kind: 'projectile', startup: 36, active: 1, recovery: 30, dmg: 320, speed: 13, radius: 1.5, stun: 60, push: 16, launch: 9, guardDmg: 100, unblockable: true, knockdown: true, cost: 100, cooldown: 600, anim: 'ult' }),
   },
   kairu: {
-    ...common('kairu', 1.08, 1.04),
+    ...common('kairu', 1.05, 1.05),
     s1: m({ id: 's1', name: 'Ember Orb', kind: 'projectile', startup: 17, active: 1, recovery: 20, dmg: 100, speed: 15, radius: 0.8, stun: 26, push: 7, guardDmg: 20, cost: 20, cooldown: 180, anim: 'cast' }),
     s2: m({ id: 's2', name: 'Blazing Rush', startup: 12, active: 18, recovery: 20, dmg: 45, multi: 6, range: 2.0, stun: 20, push: 4, guardDmg: 16, lunge: 14, cost: 25, cooldown: 270, anim: 'dash' }),
     s3: m({ id: 's3', name: 'Solar Beam', kind: 'beam', startup: 24, active: 24, recovery: 22, dmg: 38, multi: 6, range: 14, radius: 0.8, stun: 16, push: 3, guardDmg: 12, cost: 35, cooldown: 420, anim: 'beam' }),
     ult: m({ id: 'ult', name: 'Phoenix Burst', kind: 'aoe', startup: 40, active: 6, recovery: 32, dmg: 340, range: 7.5, stun: 60, push: 18, launch: 11, guardDmg: 100, unblockable: true, knockdown: true, cost: 100, cooldown: 600, anim: 'ult' }),
   },
+  marin: {
+    ...common('marin', 1.02, 0.94),
+    s1: m({ id: 's1', name: 'Water Bullet', kind: 'projectile', startup: 13, active: 1, recovery: 17, dmg: 75, speed: 20, radius: 0.6, stun: 22, push: 8, guardDmg: 14, cost: 18, cooldown: 140, anim: 'cast' }),
+    s2: m({ id: 's2', name: 'Riptide Step', kind: 'teleport', startup: 14, active: 4, recovery: 16, dmg: 90, range: 2.3, stun: 30, push: 9, guardDmg: 20, cost: 25, cooldown: 270, anim: 'kick' }),
+    s3: m({ id: 's3', name: 'Tidal Ring', kind: 'aoe', startup: 18, active: 4, recovery: 22, dmg: 105, range: 4.6, stun: 30, push: 15, launch: 4, guardDmg: 34, knockdown: true, cost: 32, cooldown: 390, anim: 'burst' }),
+    ult: m({ id: 'ult', name: 'Leviathan Tide', kind: 'projectile', startup: 38, active: 1, recovery: 30, dmg: 310, speed: 12, radius: 1.8, stun: 60, push: 20, launch: 8, guardDmg: 100, unblockable: true, knockdown: true, cost: 100, cooldown: 600, anim: 'ult' }),
+  },
+  torvak: {
+    ...common('torvak', 1.08, 1.07),
+    s1: m({ id: 's1', name: 'Boulder Toss', kind: 'projectile', startup: 20, active: 1, recovery: 22, dmg: 120, speed: 13, radius: 0.85, stun: 30, push: 10, guardDmg: 35, knockdown: true, cost: 22, cooldown: 210, anim: 'cast' }),
+    s2: m({ id: 's2', name: 'Landslide Charge', startup: 14, active: 16, recovery: 22, dmg: 130, range: 2.2, stun: 32, push: 12, guardDmg: 45, lunge: 13, knockdown: true, cost: 25, cooldown: 300, anim: 'dash' }),
+    s3: m({ id: 's3', name: 'Quake Stomp', kind: 'aoe', startup: 22, active: 4, recovery: 24, dmg: 130, range: 4.4, stun: 36, push: 8, launch: 9, guardDmg: 55, knockdown: true, cost: 35, cooldown: 420, anim: 'slam' }),
+    ult: m({ id: 'ult', name: 'Mountain Fall', kind: 'aoe', startup: 48, active: 6, recovery: 36, dmg: 370, range: 6.8, stun: 60, push: 16, launch: 12, guardDmg: 100, unblockable: true, knockdown: true, cost: 100, cooldown: 600, anim: 'ult' }),
+  },
+  zephra: {
+    ...common('zephra', 0.88, 0.84),
+    s1: m({ id: 's1', name: 'Air Cutter', kind: 'projectile', startup: 11, active: 1, recovery: 15, dmg: 65, speed: 28, radius: 0.5, stun: 20, push: 6, guardDmg: 12, cost: 16, cooldown: 120, anim: 'cast' }),
+    s2: m({ id: 's2', name: 'Gale Step', kind: 'teleport', startup: 10, active: 4, recovery: 14, dmg: 80, range: 2.3, stun: 28, push: 7, launch: 3, guardDmg: 18, cost: 22, cooldown: 240, anim: 'airKick' }),
+    s3: m({ id: 's3', name: 'Cyclone', kind: 'aoe', startup: 16, active: 4, recovery: 20, dmg: 95, range: 4.0, stun: 32, push: 5, launch: 11, guardDmg: 30, cost: 30, cooldown: 360, anim: 'burst' }),
+    ult: m({ id: 'ult', name: 'Sky Tempest', kind: 'projectile', startup: 32, active: 1, recovery: 26, dmg: 290, speed: 17, radius: 1.5, stun: 60, push: 18, launch: 12, guardDmg: 100, unblockable: true, knockdown: true, cost: 100, cooldown: 600, anim: 'ult' }),
+  },
+  isfrin: {
+    ...common('isfrin', 0.96, 1.02),
+    s1: m({ id: 's1', name: 'Frost Shard', kind: 'projectile', startup: 15, active: 1, recovery: 18, dmg: 70, speed: 19, radius: 0.6, stun: 34, push: 2, guardDmg: 16, cost: 20, cooldown: 180, anim: 'cast' }),
+    s2: m({ id: 's2', name: 'Glacier Slide', startup: 11, active: 16, recovery: 18, dmg: 100, range: 2.1, stun: 36, push: 5, guardDmg: 22, lunge: 14, cost: 22, cooldown: 270, anim: 'dash' }),
+    s3: m({ id: 's3', name: 'Winter Ray', kind: 'beam', startup: 22, active: 24, recovery: 22, dmg: 34, multi: 6, range: 12, radius: 0.8, stun: 22, push: 1, guardDmg: 12, cost: 35, cooldown: 420, anim: 'beam' }),
+    ult: m({ id: 'ult', name: 'Absolute Zero', kind: 'aoe', startup: 42, active: 6, recovery: 30, dmg: 300, range: 8, stun: 100, push: 4, launch: 2, guardDmg: 100, unblockable: true, cost: 100, cooldown: 600, anim: 'ult' }),
+  },
 };
+
+export type Element = 'lightning' | 'fire' | 'water' | 'rock' | 'wind' | 'ice';
 
 export interface CharDef {
   id: CharId;
   name: string;
   title: string;
+  element: Element;
   color: string;
   speed: number;
   maxHp: number;
@@ -81,8 +112,12 @@ export interface CharDef {
 }
 
 export const CHARS: Record<CharId, CharDef> = {
-  raizen: { id: 'raizen', name: 'Raizen', title: 'Thunder Shinobi', color: '#3fd0ff', speed: 7.4, maxHp: 1000, stats: { Power: 7, Speed: 9, Defense: 6, Control: 8 } },
-  kairu: { id: 'kairu', name: 'Kairu', title: 'Flame Fist', color: '#ff6a2b', speed: 6.6, maxHp: 1080, stats: { Power: 9, Speed: 7, Defense: 8, Control: 6 } },
+  raizen: { id: 'raizen', name: 'Raizen', title: 'Thunder Shinobi', element: 'lightning', color: '#3fd0ff', speed: 7.4, maxHp: 1000, stats: { Power: 7, Speed: 9, Defense: 6, Control: 8 } },
+  kairu: { id: 'kairu', name: 'Kairu', title: 'Flame Fist', element: 'fire', color: '#ff6a2b', speed: 6.6, maxHp: 1080, stats: { Power: 9, Speed: 7, Defense: 8, Control: 6 } },
+  marin: { id: 'marin', name: 'Marin', title: 'Tide Dancer', element: 'water', color: '#2b7bff', speed: 7.0, maxHp: 1030, stats: { Power: 7, Speed: 8, Defense: 7, Control: 9 } },
+  torvak: { id: 'torvak', name: 'Torvak', title: 'Stone Breaker', element: 'rock', color: '#c8924e', speed: 6.3, maxHp: 1160, stats: { Power: 10, Speed: 5, Defense: 10, Control: 5 } },
+  zephra: { id: 'zephra', name: 'Zephra', title: 'Gale Blade', element: 'wind', color: '#5fe0a0', speed: 7.9, maxHp: 940, stats: { Power: 6, Speed: 10, Defense: 5, Control: 8 } },
+  isfrin: { id: 'isfrin', name: 'Isfrin', title: 'Frost Warden', element: 'ice', color: '#a8ecff', speed: 6.7, maxHp: 1020, stats: { Power: 8, Speed: 7, Defense: 8, Control: 9 } },
 };
 
 export const ARENAS = {

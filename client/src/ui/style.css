@@ -25,11 +25,17 @@ button.primary { background: linear-gradient(180deg, #ffd45c, #e98a12); color: #
 .input, select { background: #0b1228; border: 1px solid rgba(140,180,255,.35); padding: 9px 12px; min-width: 0; user-select: text; -webkit-user-select: text; font-size: 16px; }
 .code { font-size: clamp(28px, 7vh, 44px); font-weight: 900; letter-spacing: 8px; color: var(--gold); user-select: text; -webkit-user-select: text; }
 .panel { background: var(--panel); border: 1px solid rgba(140,180,255,.25); padding: clamp(8px, 2vh, 16px); }
-.cards { display: flex; gap: clamp(8px, 2vw, 18px); justify-content: center; flex-wrap: wrap; }
-.card { min-width: min(210px, 40vw); text-align: left; padding: 10px 18px; }
-.card b { display: block; font-size: clamp(18px, 4.5vh, 28px); }
-.card small { opacity: .8; text-transform: none; }
+.cards { display: grid; grid-template-columns: repeat(6, minmax(0, 112px)); gap: clamp(4px, 1vw, 10px); justify-content: center; width: 100%; }
+.card { text-align: center; padding: 8px 14px; }
+.card b { display: block; font-size: clamp(14px, 3.4vh, 20px); }
+.card small { opacity: .8; text-transform: capitalize; }
+.cards .card { padding: 7px 4px 7px 8px; border-bottom: 4px solid var(--c); }
 .card.sel { border-width: 2px; border-color: var(--c, var(--blue)); box-shadow: inset 0 0 28px var(--c, var(--blue)); }
+.detail { display: flex; gap: 18px; align-items: center; justify-content: center; flex-wrap: wrap; text-align: center; }
+.detail b { display: block; font-style: italic; text-transform: uppercase; color: var(--c); }
+.detail small { opacity: .8; font-size: 12px; }
+.detail .stat { width: 170px; text-align: left; }
+@media (max-width: 640px) { .cards { grid-template-columns: repeat(3, minmax(0, 112px)); } }
 .stat { display: grid; grid-template-columns: 62px 1fr; align-items: center; font-size: 11px; font-style: normal; }
 .stat i { height: 5px; background: var(--c); display: block; }
 .versus { display: flex; gap: 14px; align-items: center; justify-content: center; }

@@ -117,11 +117,11 @@ export class CpuPlayer {
     const rnd = this.random;
     const can = (id: 's1' | 's2' | 's3' | 'ult', slot: number) => me.cd[slot] === 0 && me.energy >= (MOVES[me.char][id]!.cost ?? 0);
     if (foe.act === 'down' || foe.inv > 10) return 0;
-    if (can('ult', 3) && (me.char === 'raizen' ? d < 11 : d < 6) && rnd() < 0.3 + skill.special) return Btn.Ult;
+    if (can('ult', 3) && d < (MOVES[me.char].ult!.kind === 'aoe' ? MOVES[me.char].ult!.range - 1.5 : 11) && rnd() < 0.3 + skill.special) return Btn.Ult;
     if (rnd() < skill.special) {
       if (d > 5 && can('s1', 0)) return Btn.S1;
       if (d > 3 && d < 9 && can('s2', 1)) return Btn.S2;
-      if (can('s3', 2) && (me.char === 'kairu' ? d > 2 && d < 11 : d < 3.8)) return Btn.S3;
+      if (can('s3', 2) && (MOVES[me.char].s3!.kind === 'beam' ? d > 2 && d < MOVES[me.char].s3!.range - 3 : d < MOVES[me.char].s3!.range - 0.4)) return Btn.S3;
     }
     if (d > 2.4) return this.level === 'hard' && d < 5 && rnd() < 0.15 ? Btn.Jump : 0;
     // Break a turtling opponent with heavy attacks.

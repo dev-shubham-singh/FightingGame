@@ -1,7 +1,7 @@
 import './ui/style.css';
 import { ARENAS, CHARS, MOVES, TICK_RATE, type ArenaId, type CharId, type GameEvent, type Level, type LobbyState } from '@fg/shared';
 import { GameScene, type FrameView } from './render/scene';
-import { Online, serverUrl } from './net/online';
+import { Online } from './net/online';
 import { LocalMatch, type DummyMode } from './game/local';
 import { Pad, PadMenu, readPad } from './input/gamepad';
 import { canFullscreen, enterFullscreen, isFullscreen, isInstalled, toggleFullscreen } from './input/fullscreen';
@@ -21,7 +21,7 @@ const store = {
   set(k: string, v: string) { try { localStorage.setItem(`fg.${k}`, v); } catch { /* private mode */ } },
 };
 
-const profile = { name: store.get('name', ''), char: (store.get('char', 'raizen') === 'kairu' ? 'kairu' : 'raizen') as CharId };
+const profile = { name: store.get('name', ''), char: (Object.hasOwn(CHARS, store.get('char', '')) ? store.get('char', '') : 'raizen') as CharId };
 const scene = new GameScene(canvas);
 const audio = new Audio();
 audio.sfxVolume = Number(store.get('sfx', '0.7'));
@@ -46,7 +46,7 @@ const online = new Online({
   lobby: (s) => onLobby(s),
   result: (winner, reason) => showResult(winner, reason),
   connection: (ok) => toast(ok ? 'Reconnected' : 'Connection lost — reconnecting…', ok ? 2000 : 8000),
-  closed: () => { toast('Disconnected from the server'); showMenu(); },
+  closed: (reason) => { toast(reason); showMenu(); },
 });
 
 let toastTimer = 0;
@@ -102,9 +102,13 @@ addEventListener('beforeinstallprompt', (e) => {
 
 const fullscreenButton = () => (canFullscreen() && !isInstalled() ? `<button data-a="full">${isFullscreen() ? 'Exit full screen' : 'Full screen'}</button>` : '');
 
+const rivalOf = (c: CharId): CharId => {
+  const all = Object.keys(CHARS) as CharId[];
+  return all[(all.indexOf(c) + 1) % all.length]!;
+};
+
 function menuFighters() {
-  fightersKey = 'raizen,kairu';
-  void scene.setFighters('raizen', 'kairu').catch(() => toast('Could not load fighter models'));
+  ensureFighters(profile.char, rivalOf(profile.char));
 }
 
 function showMenu() {
@@ -204,7 +208,7 @@ function readName() {
 async function connect(label: string, fn: () => Promise<void>) {
   readName();
   goFullscreen();
-  screen(`<h2>${label}</h2><p class="sub">Connecting… a free server can take up to a minute to wake.</p><button data-a="cancel">Cancel</button>`, { cancel: () => { cancelled = true; online.leave(); showOnline(); } });
+  screen(`<h2>${label}</h2><p class="sub">Connecting… this can take a few seconds.</p><button data-a="cancel">Cancel</button>`, { cancel: () => { cancelled = true; online.leave(); showOnline(); } });
   let cancelled = false;
   try {
     mode = 'online';
@@ -223,12 +227,11 @@ async function connect(label: string, fn: () => Promise<void>) {
 function showOnline() {
   mode = 'menu';
   playing(false);
-  const missing = !serverUrl();
   const offline = !navigator.onLine;
   screen(
     `<h2>Online multiplayer</h2>
+     <p class="sub">The player who creates the room hosts it: keep the game open while your friend joins.</p>
      ${offline ? '<p class="sub">You are offline. VS CPU and Training still work.</p>' : ''}
-     ${missing ? '<p class="sub">No game server is configured yet. Add its address in Settings.</p>' : ''}
      <input class="input" id="name" maxlength="14" placeholder="Your name" value="${esc(profile.name)}">
      <div class="menu"><button class="primary" data-a="quick">Quick match</button><button data-a="create">Create private room</button></div>
      <div class="row"><input class="input" id="code" inputmode="numeric" maxlength="6" placeholder="Room code" style="width:150px"><button data-a="join">Join room</button></div>
@@ -247,11 +250,13 @@ function showOnline() {
   );
 }
 
-const charCards = (selected: CharId) =>
-  `<div class="cards">${Object.values(CHARS).map((c) => `<button class="card ${c.id === selected ? 'sel' : ''}" style="--c:${c.color}" data-a="char" data-v="${c.id}">
-     <b>${c.name}</b><small>${c.title}</small>
-     ${Object.entries(c.stats).map(([k, v]) => `<span class="stat">${k}<i style="width:${v * 10}%"></i></span>`).join('')}
-     <small>${['s1', 's2', 's3', 'ult'].map((s) => MOVES[c.id][s]!.name).join(' · ')}</small></button>`).join('')}</div>`;
+const charCards = (selected: CharId) => {
+  const s = CHARS[selected];
+  return `<div class="cards">${Object.values(CHARS).map((c) => `<button class="card ${c.id === selected ? 'sel' : ''}" style="--c:${c.color}" data-a="char" data-v="${c.id}">
+     <b>${c.name}</b><small>${c.element}</small></button>`).join('')}</div>
+   <div class="detail" style="--c:${s.color}"><div><b>${s.title}</b><small>${['s1', 's2', 's3', 'ult'].map((k) => MOVES[s.id][k]!.name).join(' · ')}</small></div>
+     <div>${Object.entries(s.stats).map(([k, v]) => `<span class="stat">${k}<i style="width:${v * 10}%"></i></span>`).join('')}</div></div>`;
+};
 
 const arenaButtons = (selected: ArenaId, enabled: boolean) =>
   `<div class="row">${Object.values(ARENAS).map((a) => `<button class="${a.id === selected ? 'card sel' : ''}" data-a="arena" data-v="${a.id}" ${enabled ? '' : 'disabled'}>${a.name}</button>`).join('')}</div>`;
@@ -379,7 +384,7 @@ function showTraining(arena: ArenaId = 'forest') {
 }
 
 function startTraining(arena: ArenaId, dummy: DummyMode = 'idle') {
-  const foe: CharId = profile.char === 'raizen' ? 'kairu' : 'raizen';
+  const foe = rivalOf(profile.char);
   const match = new LocalMatch(profile.char, foe, 'training');
   match.dummy = dummy;
   beginLocal(match, arena, [CHARS[profile.char].name, `${CHARS[foe].name} (dummy)`]);
@@ -423,7 +428,6 @@ function showSettings(back: () => void) {
       <label>Music volume</label><input id="music" type="range" min="0" max="1" step="0.05" value="${audio.musicVolume}">
       <label>Full screen on phone</label><select id="fs">${['on', 'off'].map((v) => `<option ${v === store.get('fullscreen', 'on') ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <label>Screen shake</label><select id="shake">${['off', 'on'].map((v) => `<option ${v === store.get('shake', 'off') ? 'selected' : ''}>${v}</option>`).join('')}</select>
-      <label>Game server</label><input class="input" id="server" placeholder="${esc((import.meta.env.VITE_SERVER_URL as string) || 'wss://your-server')}" value="${esc(store.get('server', ''))}">
      </div>
      <p class="keys">Xbox controller: left stick move · right stick camera · X punch · Y heavy · B kick · A jump · RB dodge · LB block · LT + X / Y / B abilities · RT ultimate · Menu button pause</p>
      <button class="primary" data-a="save">Done</button>`,
@@ -436,10 +440,6 @@ function showSettings(back: () => void) {
         store.set('sfx', String(audio.sfxVolume));
         store.set('music', String(audio.musicVolume));
         audio.apply();
-        let url = ui.querySelector<HTMLInputElement>('#server')!.value.trim();
-        url = url.replace(/^http/, 'ws').replace(/\/$/, '');
-        if (url && !/^wss?:\/\//.test(url)) url = `wss://${url}`;
-        store.set('server', url);
         const shake = ui.querySelector<HTMLSelectElement>('#shake')!.value;
         store.set('shake', shake);
         scene.shakeEnabled = shake === 'on';
@@ -593,7 +593,7 @@ requestAnimationFrame(frame);
 // Invite links open straight into the room; a reload mid-match reconnects.
 const invite = new URLSearchParams(location.search).get('room');
 void (async () => {
-  if (serverUrl() && navigator.onLine) {
+  if (navigator.onLine) {
     mode = 'online';
     const ok = await online.resume();
     if (ok) return;

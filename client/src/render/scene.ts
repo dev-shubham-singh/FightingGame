@@ -31,6 +31,7 @@ export class GameScene {
   private orbs = new Map<number, THREE.Mesh>();
   private orbPool: THREE.Mesh[] = [];
   private orbGeo = new THREE.IcosahedronGeometry(1, 1);
+  private rockGeo = new THREE.DodecahedronGeometry(1, 0);
   private preset: Preset = 'medium';
   private auto = true;
   private camPos = new THREE.Vector3(0, 4, 12);
@@ -140,9 +141,26 @@ export class GameScene {
     const fx = this.effects;
     const c = this.color(e.p);
     const f = fighters[e.p]!;
-    const lightning = this.actors[e.p]?.char === 'raizen';
+    const element = CHARS[this.actors[e.p]?.char ?? 'raizen'].element;
+    /** The element's own flourish. */
     const arcs = (x: number, y: number, z: number, n: number, r: number) => {
-      if (!lightning) return fx.burst(x, y, z, '#ffb02e', n * 7, r * 3, 0.5, 0.5, -3);
+      if (element === 'fire') return fx.burst(x, y, z, '#ffb02e', n * 7, r * 3, 0.5, 0.5, -3);
+      if (element === 'water') {
+        fx.burst(x, y + 0.3, z, '#3f9bff', n * 9, r * 3.2, 0.35, 0.7, 14);
+        return fx.burst(x, y + 0.3, z, '#d8f2ff', n * 3, r * 2, 0.25, 0.5, 14);
+      }
+      if (element === 'rock') {
+        this.debris.spawn(new THREE.Vector3(x, 0.2, z), 0x8a6a48, Math.min(8, n));
+        return fx.burst(x, y, z, '#c8924e', n * 6, r * 2.4, 0.6, 0.6, 12);
+      }
+      if (element === 'wind') {
+        for (let i = 0; i < 3; i++) fx.ring(x, y + i * 0.6, z, i % 2 ? '#d8ffe9' : c, r * (1 + i * 0.35), 0.35 + i * 0.1);
+        return fx.burst(x, y, z, '#bfffdc', n * 4, r * 4, 0.3, 0.35);
+      }
+      if (element === 'ice') {
+        fx.burst(x, y, z, '#ffffff', n * 4, r * 2.2, 0.3, 0.9, 6);
+        return fx.burst(x, y, z, '#8fe0ff', n * 5, r * 3, 0.45, 0.6, 9);
+      }
       for (let i = 0; i < n; i++) fx.bolt(new THREE.Vector3(x, y, z), new THREE.Vector3(x + (Math.random() - 0.5) * r * 2, y + Math.random() * r, z + (Math.random() - 0.5) * r * 2), c);
     };
     switch (e.e) {
@@ -202,7 +220,7 @@ export class GameScene {
         break;
       }
       case 'beam': {
-        const mv = MOVES.kairu.s3!;
+        const mv = MOVES[this.actors[e.p]?.char ?? 'kairu'][e.move ?? 's3']!;
         fx.beam(e.x + Math.sin(f.yaw) * 0.8, e.y, e.z + Math.cos(f.yaw) * 0.8, f.yaw, mv.range, mv.radius! * 0.75, c, (mv.active + 4) / 60);
         this.shake = 0.35;
         break;
@@ -229,9 +247,14 @@ export class GameScene {
         this.scene.add(orb);
       }
       const big = p.move === 'ult';
+      const owner = this.actors[p.owner]?.char ?? 'raizen';
+      const rock = CHARS[owner].element === 'rock';
+      // Rock is solid; every other element glows.
+      orb.geometry = rock ? this.rockGeo : this.orbGeo;
+      (orb.material as THREE.MeshBasicMaterial).blending = rock ? THREE.NormalBlending : THREE.AdditiveBlending;
       (orb.material as THREE.MeshBasicMaterial).color.set(c);
       orb.position.set(p.x, p.y, p.z);
-      orb.scale.setScalar(big ? 0.8 : p.move === 's1' && this.actors[p.owner]?.char === 'kairu' ? 0.5 : 0.3);
+      orb.scale.setScalar(big ? 0.8 : MOVES[owner][p.move]!.radius! * 0.6);
       orb.rotation.x += dt * 9;
       orb.rotation.y += dt * 7;
       const col = new THREE.Color(c);
@@ -276,7 +299,7 @@ export class GameScene {
       const col = new THREE.Color(color);
       const n = special ? 4 : 1;
       for (let k = 0; k < n; k++) this.effects.particle(f.x + (Math.random() - 0.5) * 0.9, f.y + Math.random() * 1.8, f.z + (Math.random() - 0.5) * 0.9, col, 0, 1.5 + Math.random() * 2, 0, 0.4, 0.35);
-      if (a.char === 'raizen' && Math.random() < (special ? 0.6 : 0.15)) {
+      if (CHARS[a.char].element === 'lightning' && Math.random() < (special ? 0.6 : 0.15)) {
         const from = new THREE.Vector3(f.x + (Math.random() - 0.5), f.y + Math.random() * 1.8, f.z + (Math.random() - 0.5));
         this.effects.bolt(from, new THREE.Vector3(f.x + (Math.random() - 0.5), f.y + Math.random() * 1.8, f.z + (Math.random() - 0.5)), color, 0.3);
       }

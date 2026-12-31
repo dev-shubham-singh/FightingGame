@@ -1,33 +1,17 @@
 /**
- * End-to-end multiplayer test: two separate Chrome processes against a real server.
- * Player B connects through a TCP proxy so its network can be cut mid-match.
+ * End-to-end multiplayer test: separate Chrome processes connected to each other over WebRTC.
+ * A local PeerJS broker stands in for the public one.
  *   npm run build && npm run test:e2e
  */
 import { spawn } from 'node:child_process';
-import net from 'node:net';
 import { chromium } from 'playwright-core';
+import { PeerServer } from 'peer';
 
-const SERVER = 2599, PROXY = 2600, WEB = 4179;
+const SIGNAL = 2599, WEB = 4179;
 const procs = [];
-const run = (cmd, args, env = {}) => {
-  const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: 'ignore', detached: true });
-  procs.push(p);
-  return p;
-};
-run('npx', ['tsx', 'server/src/index.ts'], { PORT: String(SERVER), START_ENERGY: '100' });
+const run = (cmd, args) => procs.push(spawn(cmd, args, { stdio: 'ignore', detached: true }));
 run('npx', ['vite', 'preview', 'client', '--port', String(WEB), '--strictPort']);
-
-const sockets = new Set();
-let blocked = false;
-const proxy = net.createServer((c) => {
-  if (blocked) return c.destroy();
-  const s = net.connect(SERVER, '127.0.0.1');
-  sockets.add(c).add(s);
-  c.pipe(s).pipe(c);
-  c.on('error', () => s.destroy());
-  s.on('error', () => c.destroy());
-}).listen(PROXY);
-const cut = () => { blocked = true; sockets.forEach((s) => s.destroy()); sockets.clear(); };
+const broker = PeerServer({ port: SIGNAL, host: '127.0.0.1', path: '/' });
 
 const results = [];
 const check = (name, ok, detail = '') => {
@@ -37,10 +21,14 @@ const check = (name, ok, detail = '') => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const errors = [];
 
-async function player(port, mobile) {
-  const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+async function player(mobile) {
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
   const ctx = await browser.newContext(mobile ? { viewport: { width: 852, height: 393 }, isMobile: true, hasTouch: true } : { viewport: { width: 960, height: 540 } });
-  await ctx.addInitScript((url) => { localStorage.setItem('fg.server', url); localStorage.setItem('fg.quality', 'low'); }, `ws://127.0.0.1:${port}`);
+  await ctx.addInitScript((signal) => {
+    localStorage.setItem('fg.signal', JSON.stringify(signal));
+    localStorage.setItem('fg.energy', '100');
+    localStorage.setItem('fg.quality', 'low');
+  }, { host: '127.0.0.1', port: SIGNAL, path: '/', secure: false, config: { iceServers: [] } });
   const page = await ctx.newPage();
   page.on('pageerror', (e) => errors.push(e.message));
   return { browser, page };
@@ -78,8 +66,8 @@ const gap = (s) => Math.hypot(s.fighters[0].x - s.fighters[1].x, s.fighters[0].z
 
 try {
   await sleep(3000);
-  const A = await player(SERVER, false);
-  const B = await player(PROXY, true);
+  const A = await player(false);
+  const B = await player(true);
   const url = `http://127.0.0.1:${WEB}/?debug`;
 
   await A.page.goto(url);
@@ -100,9 +88,22 @@ try {
   check('arena selection syncs', true);
   await B.page.click('[data-a=char][data-v=raizen]');
   await until(A, (s) => s.lobby.players[1].char === 'raizen');
-  await B.page.click('[data-a=char][data-v=kairu]');
-  await until(A, (s) => s.lobby.players[1].char === 'kairu');
-  check('character selection syncs', true);
+  await B.page.click('[data-a=char][data-v=torvak]');
+  await until(A, (s) => s.lobby.players[1].char === 'torvak');
+  check('character selection syncs, including a new fighter', true);
+  const C = await player(false);
+  await C.page.goto(url);
+  await C.page.click('[data-a=online]');
+  await C.page.fill('#code', code);
+  await C.page.click('[data-a=join]');
+  await C.page.waitForFunction(() => /full/i.test(document.querySelector('#toast').textContent), null, { timeout: 20000 });
+  check('a third player is told the room is full', true);
+  await C.page.fill('#code', code === '111111' ? '222222' : '111111');
+  await C.page.click('[data-a=join]');
+  await C.page.waitForFunction(() => /not found/i.test(document.querySelector('#toast').textContent), null, { timeout: 20000 });
+  check('a wrong code is reported', true);
+  await C.browser.close();
+  await B.page.screenshot({ path: 'test-output/lobby-phone.png' });
   await A.page.screenshot({ path: 'test-output/lobby.png' });
 
   await A.page.click('[data-a=ready]');
@@ -159,11 +160,9 @@ try {
 
   // Network drop and automatic reconnect.
   await sleep(2000);
-  cut();
+  await B.page.evaluate(() => window.__fg.online.room.cut());
   await until(A, (s) => s.phase === 'paused');
   check('match pauses when a player drops', true);
-  await sleep(1500);
-  blocked = false;
   await until(A, (s) => s.phase === 'fight');
   await until(B, (s) => s.phase === 'fight');
   check('automatic reconnect resumes the match', true);
@@ -202,7 +201,7 @@ try {
   await A.page.click('[data-a=rematch]');
   await B.page.click('[data-a=rematch]');
   const re = await until(A, (s) => s.phase === 'fight');
-  check('rematch restarts with full health', re.fighters[1].hp === 1080);
+  check('rematch restarts with full health', re.fighters[1].hp === 1160);
   const r0 = (await state(B)).fighters[0];
   await hold(A, 'KeyA', 600);
   await sleep(700);
@@ -226,6 +225,9 @@ try {
   const qa = await until(A, (s) => s.lobby.players[1].present);
   const qb = await state(B);
   check('quick match pairs both players', qa.lobby.code === qb.lobby.code && !qa.lobby.isPrivate);
+  await A.page.click('[data-a=leave]');
+  await B.page.waitForFunction(() => !window.__fg.online.room && /closed|lost/i.test(document.querySelector('#toast').textContent), null, { timeout: 15000 });
+  check('guest is told when the host leaves', true);
 
   check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
   await A.browser.close();
@@ -234,8 +236,7 @@ try {
   check('test run completed', false, e.message.split('\n')[0]);
   if (errors.length) console.log(errors.slice(0, 5));
 } finally {
-  proxy.close();
-  sockets.forEach((s) => s.destroy());
+  void broker;
   for (const p of procs) { try { process.kill(-p.pid); } catch {} }
   console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);
   process.exit(results.every(Boolean) ? 0 : 1);

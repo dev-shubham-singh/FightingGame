@@ -1,4 +1,4 @@
-export type CharId = 'raizen' | 'kairu';
+export type CharId = 'raizen' | 'kairu' | 'marin' | 'torvak' | 'zephra' | 'isfrin';
 export type ArenaId = 'mountain' | 'forest' | 'desert';
 
 /** Button bits sent with every input frame. */

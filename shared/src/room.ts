@@ -1,26 +1,30 @@
-import { Room, type Client, matchMaker } from '@colyseus/core';
 import {
-  ARENAS, CHARS, MATCH_SECONDS, NEUTRAL, TICK_RATE, createWorld, matchResult, matchWinner, nextRound, sanitizeInput, stepAftermath, stepWorld, ROUND_BREAK_TICKS,
-  type ArenaId, type CharId, type GameEvent, type Input, type LobbyPlayer, type LobbyState, type Phase, type Snapshot, type World,
-} from '@fg/shared';
+  ARENAS, CHARS,
+} from './moves';
+import { MATCH_SECONDS, NEUTRAL, ROUND_BREAK_TICKS, TICK_RATE, createWorld, matchResult, matchWinner, nextRound, sanitizeInput, stepAftermath, stepWorld } from './sim';
+import type { LobbyPlayer, LobbyState, Phase, Snapshot } from './protocol';
+import type { ArenaId, CharId, GameEvent, Input, World } from './types';
 
-const RECONNECT_SECONDS = Number(process.env.RECONNECT_SECONDS ?? 30);
+export const RECONNECT_SECONDS = 30;
 const COUNTDOWN_TICKS = 3 * TICK_RATE;
-// Overrides for testing; leave unset in production.
-const ROUND_SECONDS = Number(process.env.MATCH_SECONDS ?? MATCH_SECONDS);
-const START_ENERGY = Number(process.env.START_ENERGY ?? 0);
 
 const emptyPlayer = (char: CharId): LobbyPlayer => ({ name: '', char, ready: false, connected: false, rematch: false, present: false, wins: 0 });
 
-export class FightRoom extends Room {
-  maxClients = 2;
+export interface RoomOptions {
+  code: string;
+  isPrivate: boolean;
+  /** Deliver a message to the player in slot 0 or 1. */
+  send(slot: number, type: string, data?: unknown): void;
+  matchSeconds?: number;
+  startEnergy?: number;
+}
 
-  private isPrivate = false;
+/** Authoritative room: lobby, rounds and simulation. The host's browser runs it. */
+export class RoomCore {
   private phase: Phase = 'lobby';
   private resumePhase: Phase = 'fight';
   private arena: ArenaId = 'forest';
   private players: [LobbyPlayer, LobbyPlayer] = [emptyPlayer('raizen'), emptyPlayer('kairu')];
-  private slots: [string, string] = ['', ''];
   private world: World = createWorld('raizen', 'kairu');
   private queues: [Input[], Input[]] = [[], []];
   private last: [Input, Input] = [NEUTRAL, NEUTRAL];
@@ -33,136 +37,120 @@ export class FightRoom extends Room {
   private reason = '';
   private pending: GameEvent[] = [];
 
-  async onCreate(options: { private?: boolean; arena?: string }) {
-    this.isPrivate = options?.private === true;
-    if (options?.arena && options.arena in ARENAS) this.arena = options.arena as ArenaId;
-    if (this.isPrivate) {
-      this.roomId = await this.uniqueCode();
-      await this.setPrivate(true);
-    }
+  private taken: [boolean, boolean] = [false, false];
+  private dropLeft: [number, number] = [0, 0];
 
-    this.onMessage('in', (client, raw) => {
-      const i = this.slotOf(client);
-      const input = sanitizeInput(raw);
-      if (i < 0 || !input || this.phase !== 'fight') return;
-      const q = this.queues[i]!;
-      const newest = q.length ? q[q.length - 1]!.seq : this.ack[i]!;
-      if (input.seq <= newest) return;
-      q.push(input);
-      // Bounded queue: a flooding client cannot fast-forward the simulation.
-      if (q.length > 12) q.splice(0, q.length - 12);
-    });
+  constructor(private opts: RoomOptions) {}
 
-    this.onMessage('select', (client, msg: { char?: string }) => {
-      const i = this.slotOf(client);
-      if (i < 0 || this.phase !== 'lobby' || !msg?.char || !Object.hasOwn(CHARS, msg.char)) return;
-      this.players[i]!.char = msg.char as CharId;
-      this.players[i]!.ready = false;
-      this.sendLobby();
-    });
-
-    this.onMessage('arena', (client, msg: { arena?: string }) => {
-      if (this.slotOf(client) !== 0 || this.phase !== 'lobby' || !msg?.arena || !Object.hasOwn(ARENAS, msg.arena)) return;
-      this.arena = msg.arena as ArenaId;
-      this.players[1]!.ready = false;
-      this.sendLobby();
-    });
-
-    this.onMessage('ready', (client, msg: { ready?: boolean }) => {
-      const i = this.slotOf(client);
-      if (i < 0 || this.phase !== 'lobby') return;
-      this.players[i]!.ready = msg?.ready === true;
-      if (this.players.every((p) => p.present && p.connected && p.ready)) this.startMatch();
-      else this.sendLobby();
-    });
-
-    this.onMessage('rematch', (client) => {
-      const i = this.slotOf(client);
-      if (i < 0 || this.phase !== 'over') return;
-      this.players[i]!.rematch = true;
-      if (this.players.every((p) => p.present && p.connected && p.rematch)) this.startMatch();
-      else this.sendLobby();
-    });
-
-    this.onMessage('tolobby', (client) => {
-      if (this.slotOf(client) < 0 || this.phase !== 'over') return;
-      this.toLobby();
-    });
-
-    this.onMessage('ping', (client, t: number) => client.send('pong', t));
-    this.onMessage('sync', (client) => {
-      client.send('slot', this.slotOf(client));
-      this.sendLobby(client);
-    });
-
-    this.setSimulationInterval(() => this.tick(), 1000 / TICK_RATE);
+  private broadcast(type: string, data?: unknown) {
+    for (let i = 0; i < 2; i++) if (this.taken[i] && this.players[i]!.connected) this.opts.send(i, type, data);
   }
 
-  private async uniqueCode(): Promise<string> {
-    for (;;) {
-      const code = String(Math.floor(100000 + Math.random() * 900000));
-      const found = await matchMaker.query({ roomId: code });
-      if (!found.length) return code;
+  /** Handle a message from the player in slot `i`. All data is untrusted. */
+  message(i: number, type: string, data?: unknown) {
+    if (!this.taken[i]) return;
+    const msg = data as { char?: string; arena?: string; ready?: boolean } | undefined;
+    switch (type) {
+      case 'in': {
+        const input = sanitizeInput(data);
+        if (!input || this.phase !== 'fight') return;
+        const q = this.queues[i]!;
+        const newest = q.length ? q[q.length - 1]!.seq : this.ack[i]!;
+        if (input.seq <= newest) return;
+        q.push(input);
+        // Bounded queue: a flooding client cannot fast-forward the simulation.
+        if (q.length > 12) q.splice(0, q.length - 12);
+        break;
+      }
+      case 'select':
+        if (this.phase !== 'lobby' || !msg?.char || !Object.hasOwn(CHARS, msg.char)) return;
+        this.players[i]!.char = msg.char as CharId;
+        this.players[i]!.ready = false;
+        this.sendLobby();
+        break;
+      case 'arena':
+        if (i !== 0 || this.phase !== 'lobby' || !msg?.arena || !Object.hasOwn(ARENAS, msg.arena)) return;
+        this.arena = msg.arena as ArenaId;
+        this.players[1]!.ready = false;
+        this.sendLobby();
+        break;
+      case 'ready':
+        if (this.phase !== 'lobby') return;
+        this.players[i]!.ready = msg?.ready === true;
+        if (this.players.every((p) => p.present && p.connected && p.ready)) this.startMatch();
+        else this.sendLobby();
+        break;
+      case 'rematch':
+        if (this.phase !== 'over') return;
+        this.players[i]!.rematch = true;
+        if (this.players.every((p) => p.present && p.connected && p.rematch)) this.startMatch();
+        else this.sendLobby();
+        break;
+      case 'tolobby':
+        if (this.phase === 'over') this.toLobby();
+        break;
+      case 'ping':
+        this.opts.send(i, 'pong', data);
+        break;
+      case 'sync':
+        this.opts.send(i, 'slot', i);
+        this.sendLobby(i);
+        break;
     }
   }
 
-  private slotOf(client: Client): number {
-    return this.slots.indexOf(client.sessionId);
-  }
-
-  onJoin(client: Client, options: { name?: string; char?: string }) {
-    const i = this.slots[0] === '' ? 0 : 1;
-    this.slots[i] = client.sessionId;
+  /** Seats a new player. Returns the slot, or -1 when the room is full. */
+  join(options: { name?: unknown; char?: unknown }): number {
+    const i = this.taken.indexOf(false);
+    if (i < 0) return -1;
+    this.taken[i] = true;
     const p = this.players[i]!;
-    const name = String(options?.name ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 14);
+    const name = String(options.name ?? '').replace(/[^\p{L}\p{N} _.-]/gu, '').trim().slice(0, 14);
     p.name = name || `Player ${i + 1}`;
-    if (options?.char && Object.hasOwn(CHARS, options.char)) p.char = options.char as CharId;
+    if (typeof options.char === 'string' && Object.hasOwn(CHARS, options.char)) p.char = options.char as CharId;
     p.present = true;
     p.connected = true;
     p.ready = false;
     p.wins = 0;
-    client.send('slot', i);
+    this.opts.send(i, 'slot', i);
     this.sendLobby();
+    return i;
   }
 
-  async onDrop(client: Client) {
-    const i = this.slotOf(client);
-    if (i < 0) return;
+  /** The player's connection was lost; their seat is held for a while. */
+  drop(i: number) {
+    if (!this.taken[i] || !this.players[i]!.connected) return;
     this.players[i]!.connected = false;
     this.players[i]!.ready = false;
     this.queues[i] = [];
     this.last[i] = NEUTRAL;
+    this.dropLeft[i] = RECONNECT_SECONDS * TICK_RATE;
     if (this.phase === 'fight' || this.phase === 'countdown' || this.phase === 'roundover') {
       this.resumePhase = this.phase;
       this.phase = 'paused';
       this.pauseLeft = RECONNECT_SECONDS * TICK_RATE;
     }
     this.sendLobby();
-    try {
-      await this.allowReconnection(client, RECONNECT_SECONDS);
-    } catch {
-      // Window expired: onLeave runs next.
-    }
   }
 
   private pauseLeft = 0;
 
-  onReconnect(client: Client) {
-    const i = this.slotOf(client);
-    if (i < 0) return;
+  reconnect(i: number) {
+    if (!this.taken[i]) return;
     this.players[i]!.connected = true;
+    this.dropLeft[i] = 0;
     // A reloaded page restarts its input counter from zero.
     this.ack[i] = 0;
     this.queues[i] = [];
     if (this.phase === 'paused' && this.players.every((p) => p.connected)) this.phase = this.resumePhase;
-    client.send('slot', i);
+    this.opts.send(i, 'slot', i);
     this.sendLobby();
   }
 
-  onLeave(client: Client) {
-    const i = this.slotOf(client);
-    if (i < 0) return;
-    this.slots[i] = '';
+  leave(i: number) {
+    if (!this.taken[i]) return;
+    this.taken[i] = false;
+    this.dropLeft[i] = 0;
     const other = 1 - i;
     const inMatch = this.phase !== 'lobby' && this.phase !== 'over';
     this.players[i] = emptyPlayer(this.players[i]!.char);
@@ -170,7 +158,6 @@ export class FightRoom extends Room {
       this.finish(other, 'Opponent left the match');
     } else if (this.phase === 'over') {
       this.toLobby();
-      void this.unlock();
     } else {
       this.players[other]!.ready = false;
       this.sendLobby();
@@ -190,7 +177,7 @@ export class FightRoom extends Room {
 
   private startMatch() {
     this.world = createWorld(this.players[0].char, this.players[1].char);
-    for (const f of this.world.fighters) f.energy = START_ENERGY;
+    for (const f of this.world.fighters) f.energy = (this.opts.startEnergy ?? 0);
     this.queues = [[], []];
     this.last = [NEUTRAL, NEUTRAL];
     // Clients restart their input counter for a new match.
@@ -207,7 +194,6 @@ export class FightRoom extends Room {
     }
     this.phase = 'countdown';
     this.timer = COUNTDOWN_TICKS;
-    this.lock();
     this.sendLobby();
   }
 
@@ -218,14 +204,13 @@ export class FightRoom extends Room {
     if (winner >= 0) this.players[winner]!.wins++;
     this.broadcastSnapshot();
     this.sendLobby();
-    // A public room with a free slot can be matched again.
-    if (this.slots.includes('')) {
+    // With a seat free the room goes back to the lobby, ready for someone new.
+    if (!this.taken[0] || !this.taken[1]) {
       this.toLobby();
       this.winner = winner;
       this.reason = reason;
       this.sendLobby();
       this.broadcast('result', { winner, reason });
-      this.unlock();
     }
   }
 
@@ -245,11 +230,17 @@ export class FightRoom extends Room {
     return input;
   }
 
-  private tick() {
+  seated(i: number): boolean {
+    return this.taken[i]!;
+  }
+
+  /** Advance by one 60 Hz tick. */
+  tick() {
+    for (let i = 0; i < 2; i++) if (this.dropLeft[i]! > 0 && --this.dropLeft[i]! === 0) this.leave(i);
     if (this.phase === 'countdown') {
       if (--this.timer <= 0) {
         this.phase = 'fight';
-        this.timer = ROUND_SECONDS * TICK_RATE;
+        this.timer = (this.opts.matchSeconds ?? MATCH_SECONDS) * TICK_RATE;
         this.sendLobby();
       }
     } else if (this.phase === 'fight') {
@@ -310,10 +301,10 @@ export class FightRoom extends Room {
     this.pending = [];
   }
 
-  private sendLobby(to?: Client) {
+  private sendLobby(to?: number) {
     const state: LobbyState = {
-      code: this.roomId,
-      isPrivate: this.isPrivate,
+      code: this.opts.code,
+      isPrivate: this.opts.isPrivate,
       phase: this.phase,
       arena: this.arena,
       host: 0,
@@ -322,7 +313,7 @@ export class FightRoom extends Room {
       reason: this.reason,
       score: this.score,
     };
-    if (to) to.send('lobby', state);
-    else this.broadcast('lobby', state);
+    if (to === undefined) this.broadcast('lobby', state);
+    else this.opts.send(to, 'lobby', state);
   }
 }

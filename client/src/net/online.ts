@@ -1,30 +1,22 @@
-import { Client, type Room } from '@colyseus/sdk';
 import { stepFighter, type Fighter, type GameEvent, type Input, type LobbyState, type Projectile, type Snapshot, type World } from '@fg/shared';
 import type { FrameView } from '../render/scene';
+import { createRoom, forgetSeat, joinRoom, quickMatch, resumeRoom, type Link } from './p2p';
 
-const TOKEN_KEY = 'fg.reconnect';
 const INTERP_MS = 100;
-
-export function serverUrl(): string {
-  let saved = '';
-  try { saved = localStorage.getItem('fg.server') ?? ''; } catch { /* storage unavailable */ }
-  const built = import.meta.env.VITE_SERVER_URL as string | undefined;
-  if (saved) return saved;
-  if (built) return built;
-  return ['localhost', '127.0.0.1'].includes(location.hostname) || location.hostname.startsWith('192.168.') ? `ws://${location.hostname}:2567` : '';
-}
+/** The host has the room locally, so needs almost no interpolation delay. */
+const HOST_INTERP_MS = 35;
 
 export interface OnlineHandlers {
   slot(i: number): void;
   lobby(state: LobbyState): void;
   result(winner: number, reason: string): void;
   connection(ok: boolean): void;
-  closed(): void;
+  closed(reason: string): void;
 }
 
-/** Colyseus session with client prediction, reconciliation and snapshot interpolation. */
+/** Online session with client prediction, reconciliation and snapshot interpolation. */
 export class Online {
-  room: Room | null = null;
+  room: Link | null = null;
   me = 0;
   ping = 0;
   lobby: LobbyState | null = null;
@@ -41,78 +33,78 @@ export class Online {
 
   constructor(private h: OnlineHandlers) {}
 
-  private client() {
-    const url = serverUrl();
-    if (!url) throw new Error('No game server configured. Add its address in Settings.');
-    return new Client(url);
+  /** Bumped by leave(), so a connection that finishes late is dropped. */
+  private attempt = 0;
+
+  private async open(connect: () => Promise<Link>) {
+    const attempt = ++this.attempt;
+    const link = await connect();
+    if (attempt !== this.attempt) return link.leave();
+    this.attach(link);
   }
 
-  async quick(name: string, char: string) {
-    this.attach(await this.client().joinOrCreate('quick', { name, char }));
+  quick(name: string, char: string) {
+    return this.open(() => quickMatch(name, char));
   }
-  async create(name: string, char: string) {
-    this.attach(await this.client().create('private', { name, char }));
+  create(name: string, char: string) {
+    return this.open(() => createRoom(name, char));
   }
-  async join(code: string, name: string, char: string) {
-    this.attach(await this.client().joinById(code, { name, char }));
+  join(code: string, name: string, char: string) {
+    return this.open(() => joinRoom(code, name, char));
   }
 
-  /** Resume after a page reload, within the server's grace period. */
+  /** Resume after a page reload, within the host's grace period. */
   async resume(): Promise<boolean> {
-    let token = '';
-    try { token = sessionStorage.getItem(TOKEN_KEY) ?? ''; } catch { return false; }
-    if (!token) return false;
-    try {
-      this.attach(await this.client().reconnect(token));
-      this.room!.send('sync');
-      return true;
-    } catch {
-      this.forget();
+    const attempt = ++this.attempt;
+    const link = await resumeRoom();
+    if (!link) return false;
+    if (attempt !== this.attempt) {
+      link.leave();
       return false;
     }
+    this.attach(link);
+    return true;
   }
 
-  private forget() {
-    try { sessionStorage.removeItem(TOKEN_KEY); } catch { /* ignore */ }
-  }
-
-  private remember() {
-    try { sessionStorage.setItem(TOKEN_KEY, this.room!.reconnectionToken); } catch { /* ignore */ }
-  }
-
-  private attach(room: Room) {
+  private attach(room: Link) {
     this.room = room;
     this.reset();
-    room.reconnection.minUptime = 0;
-    room.reconnection.maxRetries = 12;
-    this.remember();
-    room.onMessage('slot', (i: number) => { this.me = i; this.h.slot(i); });
-    room.onMessage('lobby', (s: LobbyState) => {
-      const prev = this.lobby?.phase;
-      this.lobby = s;
-      // Only a new match restarts the input counter, not a new round.
-      if (s.phase === 'countdown' && (!prev || prev === 'lobby' || prev === 'over')) this.reset();
-      this.h.lobby(s);
-    });
-    room.onMessage('result', (r: { winner: number; reason: string }) => this.h.result(r.winner, r.reason));
-    room.onMessage('snap', (s: Snapshot) => this.receive(s));
-    room.onMessage('pong', (t: number) => (this.ping = Math.round(performance.now() - t)));
-    room.onDrop(() => this.h.connection(false));
-    room.onReconnect(() => {
+    room.onDrop = () => this.h.connection(false);
+    room.onReconnect = () => {
       this.pending = [];
       this.seq = 0;
-      // The SDK assigns the new token just after this callback returns.
-      queueMicrotask(() => this.remember());
       this.h.connection(true);
       room.send('sync');
-    });
-    room.onLeave(() => {
+    };
+    room.onClose = (reason) => {
       if (this.room !== room) return;
       this.cleanup();
-      this.h.closed();
+      this.h.closed(reason);
+    };
+    room.onMessage((type, data) => {
+      if (this.room !== room) return;
+      if (type === 'slot') {
+        this.me = data === 1 ? 1 : 0;
+        this.h.slot(this.me);
+      } else if (type === 'lobby') {
+        const s = data as LobbyState;
+        const prev = this.lobby?.phase;
+        // Shown in the page, so keep only what a room code or result can be.
+        s.code = String(s.code).replace(/[^0-9a-z]/g, '').slice(0, 6);
+        s.score = [Number(s.score[0]) || 0, Number(s.score[1]) || 0];
+        this.lobby = s;
+        // Only a new match restarts the input counter, not a new round.
+        if (s.phase === 'countdown' && (!prev || prev === 'lobby' || prev === 'over')) this.reset();
+        this.h.lobby(s);
+      } else if (type === 'result') {
+        const r = data as { winner: number; reason: string };
+        this.h.result(r.winner, r.reason);
+      } else if (type === 'snap') this.receive(data as Snapshot);
+      else if (type === 'pong') this.ping = Math.round(performance.now() - (data as number));
     });
     clearInterval(this.pingTimer);
-    this.pingTimer = window.setInterval(() => room.send('ping', performance.now()), 2000);
+    // The ping doubles as a heartbeat, so the host can tell a silent guest has gone.
+    this.pingTimer = window.setInterval(() => room.send('ping', performance.now()), 1000);
     room.send('ping', performance.now());
     room.send('sync');
   }
@@ -182,7 +174,7 @@ export class Online {
   view(dt: number, alpha: number): FrameView | null {
     const latest = this.snap;
     if (!latest || !this.predicted) return null;
-    const when = performance.now() - INTERP_MS;
+    const when = performance.now() - (this.room?.hosting ? HOST_INTERP_MS : INTERP_MS);
     let a = this.history[0]!;
     let b = this.history[this.history.length - 1]!;
     for (let i = this.history.length - 1; i > 0; i--) {
@@ -240,12 +232,13 @@ export class Online {
     this.room = null;
     this.lobby = null;
     this.reset();
-    this.forget();
+    forgetSeat();
   }
 
   leave() {
+    this.attempt++;
     const room = this.room;
     this.cleanup();
-    void room?.leave(true);
+    room?.leave();
   }
 }
