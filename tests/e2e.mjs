@@ -1,0 +1,218 @@
+/**
+ * End-to-end multiplayer test: two separate Chrome processes against a real server.
+ * Player B connects through a TCP proxy so its network can be cut mid-match.
+ *   npm run build && npm run test:e2e
+ */
+import { spawn } from 'node:child_process';
+import net from 'node:net';
+import { chromium } from 'playwright-core';
+
+const SERVER = 2599, PROXY = 2600, WEB = 4179;
+const procs = [];
+const run = (cmd, args, env = {}) => {
+  const p = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: 'ignore', detached: true });
+  procs.push(p);
+  return p;
+};
+run('npx', ['tsx', 'server/src/index.ts'], { PORT: String(SERVER), START_ENERGY: '100' });
+run('npx', ['vite', 'preview', 'client', '--port', String(WEB), '--strictPort']);
+
+const sockets = new Set();
+let blocked = false;
+const proxy = net.createServer((c) => {
+  if (blocked) return c.destroy();
+  const s = net.connect(SERVER, '127.0.0.1');
+  sockets.add(c).add(s);
+  c.pipe(s).pipe(c);
+  c.on('error', () => s.destroy());
+  s.on('error', () => c.destroy());
+}).listen(PROXY);
+const cut = () => { blocked = true; sockets.forEach((s) => s.destroy()); sockets.clear(); };
+
+const results = [];
+const check = (name, ok, detail = '') => {
+  results.push(ok);
+  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`);
+};
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const errors = [];
+
+async function player(port, mobile) {
+  const browser = await chromium.launch({ channel: 'chrome', args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+  const ctx = await browser.newContext(mobile ? { viewport: { width: 852, height: 393 }, isMobile: true, hasTouch: true } : { viewport: { width: 960, height: 540 } });
+  await ctx.addInitScript((url) => { localStorage.setItem('fg.server', url); localStorage.setItem('fg.quality', 'low'); }, `ws://127.0.0.1:${port}`);
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => errors.push(e.message));
+  return { browser, page };
+}
+
+const state = (p) => p.page.evaluate(() => {
+  const o = window.__fg.online;
+  return { me: o.me, phase: o.snap?.phase, lobby: o.lobby, fighters: o.snap?.fighters, ping: o.ping };
+});
+async function until(p, fn, ms = 20000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const s = await state(p).catch(() => null);
+    if (s && fn(s)) return s;
+    if (Date.now() > end) throw new Error(`timeout: ${fn}`);
+    await sleep(100);
+  }
+}
+const hold = async (p, key, ms) => { await p.page.keyboard.down(key); await sleep(ms); await p.page.keyboard.up(key); };
+const gap = (s) => Math.hypot(s.fighters[0].x - s.fighters[1].x, s.fighters[0].z - s.fighters[1].z);
+
+try {
+  await sleep(3000);
+  const A = await player(SERVER, false);
+  const B = await player(PROXY, true);
+  const url = `http://127.0.0.1:${WEB}/?debug`;
+
+  await A.page.goto(url);
+  await A.page.click('[data-a=online]');
+  await A.page.fill('#name', 'Alpha');
+  await A.page.click('[data-a=create]');
+  const code = (await until(A, (s) => s.lobby?.code)).lobby.code;
+  check('private room with 6-digit code', /^\d{6}$/.test(code), code);
+
+  await B.page.goto(`${url}&room=${code}`);
+  await B.page.fill('#name', 'Bravo');
+  await B.page.click('[data-a=join]');
+  await until(A, (s) => s.lobby?.players[1].present);
+  check('second browser joins through the invite link', (await until(B, (s) => s.lobby?.players[1].present)).lobby.code === code);
+
+  await A.page.click('[data-a=arena][data-v=desert]');
+  await until(B, (s) => s.lobby.arena === 'desert');
+  check('arena selection syncs', true);
+  await B.page.click('[data-a=char][data-v=raizen]');
+  await until(A, (s) => s.lobby.players[1].char === 'raizen');
+  await B.page.click('[data-a=char][data-v=kairu]');
+  await until(A, (s) => s.lobby.players[1].char === 'kairu');
+  check('character selection syncs', true);
+  await A.page.screenshot({ path: 'test-output/lobby.png' });
+
+  await A.page.click('[data-a=ready]');
+  await until(B, (s) => s.lobby.players[0].ready);
+  await B.page.click('[data-a=ready]');
+  await until(A, (s) => s.phase === 'fight');
+  await until(B, (s) => s.phase === 'fight');
+  check('ready-up starts the match for both', true);
+
+  const before = (await state(B)).fighters[0];
+  await hold(A, 'KeyD', 600);
+  await sleep(600);
+  let a = await state(A), b = await state(B);
+  const moved = Math.hypot(b.fighters[0].x - before.x, b.fighters[0].z - before.z);
+  check('B sees A move', moved > 1, `${moved.toFixed(2)} m`);
+  check('positions agree on both clients', Math.hypot(a.fighters[0].x - b.fighters[0].x, a.fighters[0].z - b.fighters[0].z) < 0.3);
+
+  // Ranged special, then the ultimate.
+  const hp = async () => (await state(B)).fighters[1].hp;
+  let h0 = await hp();
+  await hold(A, 'Digit1', 80);
+  await sleep(2000);
+  let h1 = await hp();
+  check('special ability damages opponent', h1 < h0, `${h0} -> ${h1}`);
+  check('health matches on both clients', (await state(A)).fighters[1].hp === h1);
+  check('cooldown and energy sync', (await state(B)).fighters[0].energy < 100);
+
+  // Walk in and punch.
+  for (let i = 0; i < 30 && gap(await state(A)) > 1.6; i++) await hold(A, 'KeyW', 150);
+  h0 = await hp();
+  await A.page.screenshot({ path: 'test-output/fight.png' });
+  for (let i = 0; i < 4; i++) { await hold(A, 'KeyJ', 60); await sleep(200); }
+  await sleep(600);
+  h1 = await hp();
+  check('melee attack damage syncs', h1 < h0 && (await state(A)).fighters[1].hp === h1, `${h0} -> ${h1}`);
+  await B.page.screenshot({ path: 'test-output/fight-mobile.png' });
+
+  // Multitouch: joystick and a button at once, on the phone-sized client.
+  const cdp = await B.page.context().newCDPSession(B.page);
+  const s0 = (await state(A)).fighters[1];
+  const stick = await B.page.locator('.stick').boundingBox();
+  const jump = await B.page.locator('[data-bit="8"]').boundingBox();
+  const mid = (r) => ({ x: r.x + r.width / 2, y: r.y + r.height / 2 });
+  const sp = mid(stick), jp = mid(jump);
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ ...sp, id: 1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: sp.x, y: sp.y + 50, id: 1 }] });
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: sp.x, y: sp.y + 50, id: 1 }, { ...jp, id: 2 }] });
+  let peak = 0;
+  for (let i = 0; i < 8; i++) { await sleep(100); peak = Math.max(peak, (await state(A)).fighters[1].y); }
+  await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await sleep(400);
+  const s1 = (await state(A)).fighters[1];
+  check('touch joystick + jump together, seen by the other client', peak > 0.3 && Math.hypot(s1.x - s0.x, s1.z - s0.z) > 0.8, `jump ${peak.toFixed(2)} m`);
+
+  // Network drop and automatic reconnect.
+  await sleep(2000);
+  cut();
+  await until(A, (s) => s.phase === 'paused');
+  check('match pauses when a player drops', true);
+  await sleep(1500);
+  blocked = false;
+  await until(A, (s) => s.phase === 'fight');
+  await until(B, (s) => s.phase === 'fight');
+  check('automatic reconnect resumes the match', true);
+
+  // Full page reload mid-match.
+  await B.page.reload();
+  await until(B, (s) => s.phase === 'fight' && s.me === 1, 30000);
+  await until(A, (s) => s.phase === 'fight');
+  check('page reload rejoins the same match', (await state(B)).lobby.code === code);
+  const x0 = (await state(A)).fighters[1];
+  await hold(B, 'KeyS', 600);
+  await sleep(600);
+  const x1 = (await state(A)).fighters[1];
+  check('input works after rejoining', Math.hypot(x1.x - x0.x, x1.z - x0.z) > 0.8);
+
+  // Finish: ultimate plus repeated attacks until K.O.
+  const deadline = Date.now() + 150000;
+  while ((await state(A)).phase === 'fight' && Date.now() < deadline) {
+    const s = await state(A);
+    if (gap(s) > 1.8) await hold(A, 'KeyW', 150);
+    else { for (const k of ['KeyK', 'Digit3', 'KeyR', 'KeyL']) { await hold(A, k, 50); await sleep(250); } }
+  }
+  const ra = await until(A, (s) => s.lobby.phase === 'over');
+  const rb = await until(B, (s) => s.lobby.phase === 'over');
+  check('both clients agree on the winner', ra.lobby.winner === rb.lobby.winner && ra.lobby.winner === 0, ra.lobby.reason);
+  await A.page.waitForSelector('.big-result', { timeout: 10000 });
+  await B.page.waitForSelector('.big-result', { timeout: 10000 });
+  check('victory and defeat screens', (await A.page.textContent('.big-result')) === 'Victory' && (await B.page.textContent('.big-result')) === 'Defeat');
+  await A.page.screenshot({ path: 'test-output/victory.png' });
+
+  await A.page.click('[data-a=rematch]');
+  await B.page.click('[data-a=rematch]');
+  const re = await until(A, (s) => s.phase === 'fight');
+  check('rematch restarts with full health', re.fighters[1].hp === 1080);
+
+  await B.page.click('.pause-btn');
+  await B.page.click('[data-a=quit]');
+  const left = await until(A, (s) => s.lobby.winner === 0 && !s.lobby.players[1].present);
+  check('leaving forfeits the match', !!left);
+  await A.page.waitForSelector('.big-result', { timeout: 10000 });
+  await A.page.click('[data-a=quit]');
+
+  // Public matchmaking pairs two strangers.
+  for (const p of [A, B]) {
+    await p.page.goto(url);
+    await p.page.click('[data-a=online]');
+    await p.page.click('[data-a=quick]');
+    await until(p, (s) => !!s.lobby);
+  }
+  const qa = await until(A, (s) => s.lobby.players[1].present);
+  const qb = await state(B);
+  check('quick match pairs both players', qa.lobby.code === qb.lobby.code && !qa.lobby.isPrivate);
+
+  check('no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  await A.browser.close();
+  await B.browser.close();
+} catch (e) {
+  check('test run completed', false, e.message.split('\n')[0]);
+  if (errors.length) console.log(errors.slice(0, 5));
+} finally {
+  proxy.close();
+  sockets.forEach((s) => s.destroy());
+  for (const p of procs) { try { process.kill(-p.pid); } catch {} }
+  console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);
+  process.exit(results.every(Boolean) ? 0 : 1);
+}
