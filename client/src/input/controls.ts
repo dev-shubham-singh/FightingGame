@@ -1,4 +1,5 @@
 import { Btn } from '@fg/shared';
+import { padBits, readPad } from './gamepad';
 
 const KEYS: Record<string, number> = {
   KeyJ: Btn.Light, KeyK: Btn.Heavy, KeyL: Btn.Kick, Space: Btn.Jump, ShiftLeft: Btn.Dodge, ShiftRight: Btn.Dodge,
@@ -18,7 +19,17 @@ export class Controls {
   private stickId: number | null = null;
   private lookId: number | null = null;
   private lookLast = { x: 0, y: 0 };
-  enabled = false;
+  private on = false;
+  /** Pad buttons still held from a menu are ignored until released. */
+  private padMask = 0;
+
+  get enabled() {
+    return this.on;
+  }
+  set enabled(v: boolean) {
+    if (v && !this.on) this.padMask = padBits(readPad()?.down ?? []);
+    this.on = v;
+  }
   readonly buttons = new Map<number, HTMLElement>();
 
   constructor(private look: { yaw: number; pitch: number }, canvas: HTMLCanvasElement) {
@@ -120,6 +131,14 @@ export class Controls {
     el.addEventListener('lostpointercapture', end);
   }
 
+  /** Right stick turns the camera; called once per rendered frame. */
+  padLook(dt: number) {
+    const pad = this.enabled ? readPad() : null;
+    if (!pad) return;
+    this.look.yaw -= pad.rx * dt * 2.6;
+    this.look.pitch = Math.max(-0.3, Math.min(0.8, this.look.pitch + pad.ry * dt * 1.2));
+  }
+
   release() {
     this.held.clear();
     this.mouseBits = 0;
@@ -140,9 +159,18 @@ export class Controls {
     if (k('KeyS', 'ArrowDown')) fwd -= 1;
     if (k('KeyD', 'ArrowRight')) right += 1;
     if (k('KeyA', 'ArrowLeft')) right -= 1;
+    const pad = readPad();
+    let padNow = 0;
+    if (pad) {
+      right += pad.lx + (pad.down[15] ? 1 : 0) - (pad.down[14] ? 1 : 0);
+      fwd += -pad.ly + (pad.down[12] ? 1 : 0) - (pad.down[13] ? 1 : 0);
+      padNow = padBits(pad.down);
+      this.padMask &= padNow;
+      padNow &= ~this.padMask;
+    }
     const len = Math.hypot(right, fwd);
     if (len > 1) { right /= len; fwd /= len; }
-    let b = this.mouseBits | this.latched;
+    let b = this.mouseBits | this.latched | padNow;
     this.latched = 0;
     for (const code of this.held) b |= KEYS[code] ?? 0;
     for (const bit of this.touchBits.values()) b |= bit;

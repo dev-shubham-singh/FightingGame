@@ -1,24 +1,26 @@
-// Cache hashed build assets and models; always try the network for the page itself.
-const CACHE = 'storm-flame-v1';
-self.addEventListener('install', () => self.skipWaiting());
+// The build fills in FILES and VERSION so the whole game is available offline after one visit.
+const FILES = ['__FILES__'];
+const CACHE = 'storm-flame-__VERSION__';
+
+self.addEventListener('install', (e) => {
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES.map((f) => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
+});
 self.addEventListener('activate', (e) => {
   e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url);
-  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
-  const immutable = url.pathname.includes('/assets/');
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const hit = await cache.match(e.request);
-    if (immutable && hit) return hit;
-    try {
-      const res = await fetch(e.request);
-      if (res.ok) await cache.put(e.request, res.clone());
-      return res;
-    } catch (err) {
-      if (hit) return hit;
-      throw err;
+    // Pages: newest from the network, cached copy when offline (invite links carry ?room=).
+    if (req.mode === 'navigate') {
+      try {
+        return await fetch(req);
+      } catch {
+        return (await cache.match('./index.html')) ?? Response.error();
+      }
     }
+    return (await cache.match(req, { ignoreVary: true })) ?? fetch(req);
   })());
 });

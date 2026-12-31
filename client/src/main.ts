@@ -1,8 +1,10 @@
 import './ui/style.css';
-import { ARENAS, CHARS, MOVES, TICK_RATE, type ArenaId, type CharId, type GameEvent, type LobbyState } from '@fg/shared';
+import { ARENAS, CHARS, MOVES, TICK_RATE, type ArenaId, type CharId, type GameEvent, type Level, type LobbyState } from '@fg/shared';
 import { GameScene, type FrameView } from './render/scene';
 import { Online, serverUrl } from './net/online';
-import { Training, type DummyMode } from './game/training';
+import { LocalMatch, type DummyMode } from './game/local';
+import { Pad, PadMenu, readPad } from './input/gamepad';
+import { canFullscreen, enterFullscreen, isFullscreen, isInstalled, toggleFullscreen } from './input/fullscreen';
 import { Controls, isTouch } from './input/controls';
 import { Audio } from './audio/audio';
 import { Hud } from './ui/hud';
@@ -27,9 +29,13 @@ audio.musicVolume = Number(store.get('music', '0.35'));
 const controls = new Controls(scene.look, canvas);
 const hud = new Hud(hudEl, touchEl, controls, () => pauseMenu());
 
-type Mode = 'menu' | 'online' | 'training';
+type Mode = 'menu' | 'online' | 'training' | 'cpu';
 let mode: Mode = 'menu';
-let training: Training | null = null;
+let local: LocalMatch | null = null;
+let cpuSetup = { foe: 'kairu' as CharId, arena: 'forest' as ArenaId, level: (['easy', 'medium', 'hard'].includes(store.get('level', '')) ? store.get('level', '') : 'medium') as Level };
+let resultShown = false;
+let padSeen = false;
+const padMenu = new PadMenu();
 let paused = false;
 let lastPhase = '';
 let goUntil = 0;
@@ -76,14 +82,25 @@ function playing(on: boolean) {
   else if (document.pointerLockElement) document.exitPointerLock();
 }
 
-function goLandscape() {
-  if (!isTouch()) return;
-  // Supported on Android; iOS shows the rotate hint instead.
-  void document.documentElement.requestFullscreen?.()
-    .then(() => (screen_ as { lock?: (o: string) => Promise<void> }).lock?.('landscape'))
-    .catch(() => {});
+/** Phones play without browser bars. Only works from a tap. */
+function goFullscreen() {
+  if (isTouch() && !isInstalled() && store.get('fullscreen', 'on') === 'on') void enterFullscreen();
 }
-const screen_ = window.screen.orientation as unknown;
+
+// Android drops full screen on back or app switch; the next tap restores it.
+addEventListener('pointerup', (e) => {
+  if (e.pointerType === 'touch' && controls.enabled && !isFullscreen()) goFullscreen();
+});
+
+type InstallPrompt = Event & { prompt(): Promise<void> };
+let installPrompt: InstallPrompt | null = null;
+addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  installPrompt = e as InstallPrompt;
+  if (mode === 'menu' && ui.querySelector('[data-a=cpu]')) showMenu();
+});
+
+const fullscreenButton = () => (canFullscreen() && !isInstalled() ? `<button data-a="full">${isFullscreen() ? 'Exit full screen' : 'Full screen'}</button>` : '');
 
 function menuFighters() {
   fightersKey = 'raizen,kairu';
@@ -92,17 +109,88 @@ function menuFighters() {
 
 function showMenu() {
   mode = 'menu';
-  training = null;
+  local = null;
   paused = false;
   lastPhase = '';
   playing(false);
   scene.reset();
   menuFighters();
+  const install = installPrompt ? '<button data-a="install">Install app</button>' : '';
+  const iosTip = !canFullscreen() && isTouch() && !isInstalled() ? '<p class="sub">For full screen on iPhone: Share → Add to Home Screen.</p>' : '';
   screen(
-    `<h1>Storm &amp; Flame</h1><p class="sub">Online 3D anime duels</p>
-     <div class="menu"><button class="primary" data-a="online">Online battle</button><button data-a="training">Training</button><button data-a="settings">Settings</button></div>`,
-    { online: showOnline, training: () => showTraining(), settings: () => showSettings(showMenu) },
+    `<h1>Storm &amp; Flame</h1><p class="sub">3D anime duels</p>
+     <div class="menu"><button class="primary" data-a="cpu">VS CPU</button><button data-a="online">Online battle</button><button data-a="training">Training</button><button data-a="settings">Settings</button></div>
+     <div class="row">${fullscreenButton()}${install}</div>${iosTip}`,
+    {
+      cpu: () => showCpu(),
+      online: showOnline,
+      training: () => showTraining(),
+      settings: () => showSettings(showMenu),
+      full: () => { toggleFullscreen(); },
+      install: () => { void installPrompt?.prompt(); installPrompt = null; },
+    },
   );
+}
+
+function showCpu() {
+  playing(false);
+  const pick = (name: string, value: string, label: string, on: boolean) => `<button class="${on ? 'card sel' : ''}" data-a="${name}" data-v="${value}">${label}</button>`;
+  screen(
+    `<h2>VS CPU</h2>${charCards(profile.char)}
+     <div class="row">Opponent: ${Object.values(CHARS).map((c) => pick('foe', c.id, c.name, c.id === cpuSetup.foe)).join('')}</div>
+     <div class="row">Difficulty: ${(['easy', 'medium', 'hard'] as const).map((l) => pick('level', l, l, l === cpuSetup.level)).join('')}</div>
+     ${arenaButtons(cpuSetup.arena, true)}
+     <div class="row"><button data-a="back">Back</button><button class="primary" data-a="start">Fight</button></div>`,
+    {
+      char: (el) => { profile.char = el.dataset.v as CharId; store.set('char', profile.char); refocus(el, showCpu); },
+      foe: (el) => { cpuSetup.foe = el.dataset.v as CharId; refocus(el, showCpu); },
+      level: (el) => { cpuSetup.level = el.dataset.v as Level; store.set('level', cpuSetup.level); refocus(el, showCpu); },
+      arena: (el) => { cpuSetup.arena = el.dataset.v as ArenaId; refocus(el, showCpu); },
+      back: showMenu,
+      start: () => startCpu(),
+    },
+  );
+}
+
+/** Redraw a screen and keep the controller's highlight on the same choice. */
+function refocus(el: HTMLElement, redraw: () => void) {
+  const had = document.activeElement === el;
+  redraw();
+  if (had) ui.querySelector<HTMLElement>(`[data-a="${el.dataset.a}"][data-v="${el.dataset.v}"]`)?.focus();
+}
+
+function beginLocal(match: LocalMatch, arena: ArenaId, names: [string, string]) {
+  goFullscreen();
+  local = match;
+  mode = match.kind;
+  paused = false;
+  resultShown = false;
+  wasCounting = false;
+  const [a, b] = match.world.fighters;
+  ensureFighters(a.char, b.char);
+  scene.setArena(arena);
+  scene.reset();
+  playing(true);
+  hud.setup(names, [0, 0]);
+}
+
+function startCpu() {
+  const { foe, arena, level } = cpuSetup;
+  beginLocal(new LocalMatch(profile.char, foe, 'cpu', level), arena, [CHARS[profile.char].name, `${CHARS[foe].name} · CPU ${level}`]);
+}
+
+function showCpuResult(match: LocalMatch) {
+  window.setTimeout(() => {
+    if (local !== match) return;
+    playing(false);
+    const w = match.winner;
+    screen(
+      `<div class="big-result ${w === 0 ? '' : 'lose'}">${w === 0 ? 'Victory' : w === 1 ? 'Defeat' : 'Draw'}</div>
+       <p class="sub">${match.timer <= 0 ? 'Time up' : 'K.O.'} · CPU ${match.level}</p>
+       <div class="row"><button class="primary" data-a="rematch">Rematch</button><button data-a="change">Change fighters</button><button data-a="quit">Main menu</button></div>`,
+      { rematch: startCpu, change: () => { local = null; mode = 'menu'; showCpu(); }, quit: showMenu },
+    );
+  }, 1600);
 }
 
 function readName() {
@@ -115,7 +203,7 @@ function readName() {
 
 async function connect(label: string, fn: () => Promise<void>) {
   readName();
-  goLandscape();
+  goFullscreen();
   screen(`<h2>${label}</h2><p class="sub">Connecting… a free server can take up to a minute to wake.</p><button data-a="cancel">Cancel</button>`, { cancel: () => { cancelled = true; online.leave(); showOnline(); } });
   let cancelled = false;
   try {
@@ -136,8 +224,10 @@ function showOnline() {
   mode = 'menu';
   playing(false);
   const missing = !serverUrl();
+  const offline = !navigator.onLine;
   screen(
     `<h2>Online multiplayer</h2>
+     ${offline ? '<p class="sub">You are offline. VS CPU and Training still work.</p>' : ''}
      ${missing ? '<p class="sub">No game server is configured yet. Add its address in Settings.</p>' : ''}
      <input class="input" id="name" maxlength="14" placeholder="Your name" value="${esc(profile.name)}">
      <div class="menu"><button class="primary" data-a="quick">Quick match</button><button data-a="create">Create private room</button></div>
@@ -289,17 +379,10 @@ function showTraining(arena: ArenaId = 'forest') {
 }
 
 function startTraining(arena: ArenaId, dummy: DummyMode = 'idle') {
-  goLandscape();
   const foe: CharId = profile.char === 'raizen' ? 'kairu' : 'raizen';
-  training = new Training(profile.char, foe);
-  training.mode = dummy;
-  mode = 'training';
-  paused = false;
-  ensureFighters(profile.char, foe);
-  scene.setArena(arena);
-  scene.reset();
-  playing(true);
-  hud.setup([CHARS[profile.char].name, `${CHARS[foe].name} (dummy)`], [0, 0]);
+  const match = new LocalMatch(profile.char, foe, 'training');
+  match.dummy = dummy;
+  beginLocal(match, arena, [CHARS[profile.char].name, `${CHARS[foe].name} (dummy)`]);
 }
 
 function resume() {
@@ -308,19 +391,23 @@ function resume() {
 }
 
 function pauseMenu() {
-  if (mode === 'menu') return;
+  if (mode === 'menu' || (mode === 'cpu' && local?.phase === 'over')) return;
   paused = true;
   controls.enabled = false;
   controls.release();
   touchEl.hidden = true;
-  const dummy = training?.mode;
+  const dummy = local?.dummy;
+  const middle = mode === 'online' ? '<p class="sub">Online matches keep running.</p>'
+    : mode === 'cpu' ? '<button data-a="restart">Restart match</button>'
+    : `<div class="row">Dummy:${(['idle', 'block', 'fight'] as const).map((m) => `<button class="${dummy === m ? 'card sel' : ''}" data-a="dummy" data-v="${m}">${m}</button>`).join('')}</div>`;
   screen(
-    `<h2>${mode === 'training' ? 'Paused' : 'Menu'}</h2>
-     ${mode === 'online' ? '<p class="sub">Online matches keep running.</p>' : `<div class="row">Dummy:${(['idle', 'block', 'fight'] as const).map((m) => `<button class="${dummy === m ? 'card sel' : ''}" data-a="dummy" data-v="${m}">${m}</button>`).join('')}</div>`}
-     <div class="menu"><button class="primary" data-a="resume">Resume</button><button data-a="settings">Settings</button><button data-a="quit">${mode === 'online' ? 'Forfeit and leave' : 'Main menu'}</button></div>`,
+    `<h2>${mode === 'online' ? 'Menu' : 'Paused'}</h2>${middle}
+     <div class="menu"><button class="primary" data-a="resume">Resume</button>${fullscreenButton()}<button data-a="settings">Settings</button><button data-a="quit">${mode === 'online' ? 'Forfeit and leave' : 'Main menu'}</button></div>`,
     {
-      resume,
-      dummy: (el) => { if (training) training.mode = el.dataset.v as DummyMode; resume(); },
+      resume: () => { goFullscreen(); resume(); },
+      restart: startCpu,
+      full: () => { toggleFullscreen(); resume(); },
+      dummy: (el) => { if (local) local.dummy = el.dataset.v as DummyMode; resume(); },
       settings: () => showSettings(pauseMenu),
       quit: () => { online.leave(); showMenu(); },
     },
@@ -334,8 +421,11 @@ function showSettings(back: () => void) {
       <label>Graphics</label><select id="quality">${['auto', 'low', 'medium', 'high'].map((q) => `<option ${q === preset ? 'selected' : ''}>${q}</option>`).join('')}</select>
       <label>Effects volume</label><input id="sfx" type="range" min="0" max="1" step="0.05" value="${audio.sfxVolume}">
       <label>Music volume</label><input id="music" type="range" min="0" max="1" step="0.05" value="${audio.musicVolume}">
+      <label>Full screen on phone</label><select id="fs">${['on', 'off'].map((v) => `<option ${v === store.get('fullscreen', 'on') ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <label>Game server</label><input class="input" id="server" placeholder="${esc((import.meta.env.VITE_SERVER_URL as string) || 'wss://your-server')}" value="${esc(store.get('server', ''))}">
-     </div><button class="primary" data-a="save">Done</button>`,
+     </div>
+     <p class="keys">Xbox controller: left stick move · right stick camera · X punch · Y heavy · B kick · A jump · RB dodge · LB block · LT + X / Y / B abilities · RT ultimate · Menu button pause</p>
+     <button class="primary" data-a="save">Done</button>`,
     {
       save: () => {
         const q = ui.querySelector<HTMLSelectElement>('#quality')!.value;
@@ -349,19 +439,24 @@ function showSettings(back: () => void) {
         url = url.replace(/^http/, 'ws').replace(/\/$/, '');
         if (url && !/^wss?:\/\//.test(url)) url = `wss://${url}`;
         store.set('server', url);
+        store.set('fullscreen', ui.querySelector<HTMLSelectElement>('#fs')!.value);
         back();
       },
     },
   );
 }
 
+addEventListener('gamepaddisconnected', () => {
+  padSeen = false;
+  if (controls.enabled && mode !== 'menu' && !isTouch()) pauseMenu();
+});
 addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && mode !== 'menu' && controls.enabled) pauseMenu();
 });
 addEventListener('pointerdown', () => audio.unlock());
 
 // Read-only hook for automated tests: open the game with ?debug.
-if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { __fg: { online, scene } });
+if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { __fg: { online, scene, local: () => local } });
 
 function playEvents(events: GameEvent[], view: FrameView) {
   for (const e of events) {
@@ -378,6 +473,22 @@ let last = performance.now();
 let acc = 0;
 let wasCounting = false;
 
+function handlePad(dt: number) {
+  const pad = readPad();
+  const keys = padMenu.pressed(pad);
+  if (!pad) return;
+  if (!padSeen) {
+    padSeen = true;
+    toast('Controller connected — see Settings for buttons', 4000);
+  }
+  if (keys.size) audio.unlock();
+  controls.padLook(dt);
+  if (keys.has(Pad.Start) && mode !== 'menu') {
+    if (controls.enabled) pauseMenu();
+    else if (ui.querySelector('[data-a=resume]')) resume();
+  } else if (!controls.enabled) padMenu.navigate(ui, keys);
+}
+
 function frame(now: number) {
   requestAnimationFrame(frame);
   if (document.hidden) { last = now; return; }
@@ -387,19 +498,40 @@ function frame(now: number) {
   while (acc >= 1 / TICK_RATE) {
     acc -= 1 / TICK_RATE;
     if (mode === 'online') online.tick(controls.read(scene.heading));
-    else if (mode === 'training' && !paused) training!.tick(controls.read(scene.heading));
+    else if (local && !paused) local.tick(controls.read(scene.heading));
   }
   const alpha = acc * TICK_RATE;
+  handlePad(dt);
 
   let view: FrameView | null = null;
   let events: GameEvent[] = [];
   let seconds = -1;
   let info = `${Math.round(scene.adaptive.fps)} FPS`;
   let announce = '';
-  if (mode === 'training' && training) {
-    view = training.view(paused ? 0 : alpha);
-    events = training.takeEvents();
-    info = `Training · dummy: ${training.mode} · ${info}`;
+  if (local) {
+    view = local.view(paused ? 0 : alpha);
+    events = local.takeEvents();
+    if (local.kind === 'training') info = `Training · dummy: ${local.dummy} · ${info}`;
+    else {
+      seconds = Math.ceil(local.timer / TICK_RATE);
+      info = `CPU ${local.level} · ${info}`;
+      if (local.phase === 'countdown') {
+        announce = String(Math.max(1, seconds));
+        seconds = 180;
+        wasCounting = true;
+      } else if (wasCounting && local.phase === 'fight') {
+        wasCounting = false;
+        goUntil = now + 900;
+        audio.play('go');
+      }
+      if (local.phase === 'over') {
+        announce = local.timer <= 0 ? 'TIME' : 'K.O.';
+        if (!resultShown) {
+          resultShown = true;
+          showCpuResult(local);
+        }
+      } else if (now < goUntil) announce = 'FIGHT!';
+    }
   } else if (mode === 'online' && online.snap && lastPhase !== 'lobby') {
     view = online.view(dt, alpha);
     events = online.takeEvents();
@@ -425,6 +557,7 @@ function frame(now: number) {
     for (const e of events) if (CALLOUTS[e.e]) { callout = CALLOUTS[e.e]!; calloutUntil = now + 800; }
     playEvents(events, view);
     if (!announce && now < calloutUntil) announce = callout;
+    hud.setHints(padSeen);
     hud.update(view.fighters, view.me, seconds, info, announce);
   }
   scene.render(view, dt);
@@ -437,7 +570,7 @@ requestAnimationFrame(frame);
 // Invite links open straight into the room; a reload mid-match reconnects.
 const invite = new URLSearchParams(location.search).get('room');
 void (async () => {
-  if (serverUrl()) {
+  if (serverUrl() && navigator.onLine) {
     mode = 'online';
     const ok = await online.resume();
     if (ok) return;

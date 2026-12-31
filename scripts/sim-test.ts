@@ -47,3 +47,34 @@ for (const c of ['raizen', 'kairu'] as CharId[]) {
   }
 }
 console.log('sim tests passed');
+
+// CPU levels must really differ: play full matches between them.
+{
+  const { CpuPlayer, matchResult, TICK_RATE, CHARS } = await import('../shared/src/index');
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const duel = (a: 'easy' | 'medium' | 'hard', b: 'easy' | 'medium' | 'hard', rounds = 30) => {
+    let wins = 0, ko = 0;
+    for (let n = 0; n < rounds; n++) {
+      const chars: [CharId, CharId] = n % 2 ? ['raizen', 'kairu'] : ['kairu', 'raizen'];
+      const world = createWorld(...chars);
+      const cpus = [new CpuPlayer(0, a, rnd), new CpuPlayer(1, b, rnd)];
+      let left = 180 * TICK_RATE;
+      let result: number | null = null;
+      while (result === null) {
+        world.events = [];
+        stepWorld(world, [cpus[0]!.think(world), cpus[1]!.think(world)]);
+        result = matchResult(world, --left);
+      }
+      if (result === 0) wins++;
+      if (world.fighters.some((f) => f.hp <= 0)) ko++;
+      assert(world.fighters.every((f) => f.hp >= 0 && f.hp <= CHARS[f.char].maxHp && Number.isFinite(f.x)));
+    }
+    console.log(`${a} vs ${b}: ${a} won ${wins}/${rounds}, ${ko} by K.O.`);
+    return wins / rounds;
+  };
+  assert(duel('hard', 'easy') >= 0.85, 'hard beats easy');
+  assert(duel('medium', 'easy') >= 0.7, 'medium beats easy');
+  assert(duel('hard', 'medium') >= 0.65, 'hard beats medium');
+  console.log('cpu tests passed');
+}

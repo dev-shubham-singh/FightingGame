@@ -13,7 +13,7 @@ export class Hud {
       <div class="bar hp"><i></i></div><div class="bar en"><i></i></div><div class="bar gd"><i></i></div></div>`;
     root.innerHTML = `<div class="top">${side('left')}<div class="timer">180</div>${side('right')}</div>
       <div class="info"></div><button class="pause-btn">Menu</button><div class="combo"></div><div class="announce"></div>
-      <div class="abil">${SLOTS.map((_, i) => `<div><span></span><br><small>${i < 3 ? `key ${i + 1}` : 'key R'}</small><em hidden></em></div>`).join('')}</div>`;
+      <div class="abil">${SLOTS.map((_, i) => `<div><span></span><br><small></small><em hidden></em></div>`).join('')}</div>`;
     el(root, '.pause-btn').addEventListener('click', onPause);
 
     // x = distance from the right edge, y = from the bottom.
@@ -70,6 +70,12 @@ export class Hud {
       tem.hidden = cd <= 0;
       this.set(tem, String(cd));
     });
+  }
+
+  /** Shows keyboard or controller hints on the ability bar. */
+  setHints(pad: boolean) {
+    const keys = pad ? ['LT + X', 'LT + Y', 'LT + B', 'RT'] : ['key 1', 'key 2', 'key 3', 'key R'];
+    el(this.root, '.abil').querySelectorAll('small').forEach((s, i) => this.set(s, keys[i]!));
   }
 
   showAbilityBar(show: boolean) {

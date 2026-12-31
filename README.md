@@ -1,6 +1,6 @@
 # Storm & Flame
 
-A browser 3D anime fighting game with server-authoritative online 1v1.
+A browser 3D anime fighting game with server-authoritative online 1v1 and an offline VS CPU mode (Easy, Medium, Hard).
 Two original fighters (Raizen and Kairu), three arenas, desktop and touch controls.
 
 ## Run locally
@@ -57,6 +57,17 @@ Without the variable you can still paste the server address into the in-game Set
 | Jump, dodge, block | Space, Shift, F or right click | JUMP, DODGE, BLOCK |
 | Abilities, ultimate | 1 2 3, R | S1 S2 S3, ULT |
 
+### Xbox controller
+
+Left stick move, right stick camera, X punch, Y heavy, B kick, A jump, RB dodge, LB block, **LT + X / Y / B** abilities,
+RT ultimate, Menu pause. Menus work with the D-pad, A and B. Press any button once if the browser has not noticed the pad.
+
+### Full screen and offline
+
+- **Android:** matches go full screen automatically (switch off in Settings), or use **Full screen** / **Install app** on the menu.
+- **iPhone:** Safari has no full screen button for games; use Share → Add to Home Screen.
+- **Offline:** open the game once with internet and it is cached. VS CPU and Training then work without a connection.
+
 - **Combos:** light × 3; cancel a light hit into kick, heavy or an ability.
 - **Perfect dodge / parry:** dodge or block just before impact, then attack to counter.
 - **Guard break:** heavy attacks drain the yellow guard bar.
@@ -67,6 +78,7 @@ Without the variable you can still paste the server address into the in-game Set
 ```bash
 npm test                        # combat rules
 npm run build && npm run test:e2e   # two separate Chrome processes against a real server
+npm run test:features              # VS CPU, simulated controller, full screen, offline
 ```
 
 The end-to-end test covers rooms and invite links, selection, movement, attacks, abilities, health, a cut network connection,

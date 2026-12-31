@@ -16,6 +16,7 @@ h2 { font-style: italic; font-weight: 900; text-transform: uppercase; letter-spa
 button, .input, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 1px solid rgba(140,180,255,.35); background: var(--panel); padding: 10px 22px; font-weight: 800; font-style: italic; text-transform: uppercase; letter-spacing: .5px;
   clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); touch-action: manipulation; }
+button:focus, button:focus-visible, select:focus, input[type=range]:focus { outline: 3px solid var(--gold); outline-offset: -3px; }
 button:hover { border-color: var(--blue); background: rgba(30,60,120,.85); }
 button:disabled { opacity: .45; cursor: default; }
 button.primary { background: linear-gradient(180deg, #ffd45c, #e98a12); color: #241300; border: 0; }
