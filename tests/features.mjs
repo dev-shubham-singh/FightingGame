@@ -50,9 +50,9 @@ try {
     await sleep(800);
     check('pause freezes the CPU match', (await local(page)).timer === p0.timer);
     await page.click('[data-a=resume]');
-    await page.waitForSelector('.big-result', { timeout: 200000 });
+    await page.waitForSelector('.big-result', { timeout: 450000 });
     const end = await local(page);
-    check('hard CPU moves, attacks and beats an idle player', end.winner === 1 && end.me.hp === 0 && s0.kind === 'cpu', end.level);
+    check('hard CPU wins two rounds against an idle player', end.winner === 1 && end.me.hp === 0 && s0.kind === 'cpu', end.level);
     await page.click('[data-a=rematch]');
     const re = await local(page);
     check('CPU rematch restarts', re.phase === 'countdown' && re.me.hp > 0);

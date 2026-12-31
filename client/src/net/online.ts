@@ -1,5 +1,5 @@
 import { Client, type Room } from '@colyseus/sdk';
-import { DT, stepFighter, type Fighter, type GameEvent, type Input, type LobbyState, type Projectile, type Snapshot, type World } from '@fg/shared';
+import { stepFighter, type Fighter, type GameEvent, type Input, type LobbyState, type Projectile, type Snapshot, type World } from '@fg/shared';
 import type { FrameView } from '../render/scene';
 
 const TOKEN_KEY = 'fg.reconnect';
@@ -34,6 +34,8 @@ export class Online {
   private seq = 0;
   private predicted: World | null = null;
   private error = { x: 0, y: 0, z: 0 };
+  /** Own position one tick ago, for smooth rendering between ticks. */
+  private prev = { x: 0, y: 0, z: 0 };
   private events: GameEvent[] = [];
   private pingTimer = 0;
 
@@ -88,7 +90,8 @@ export class Online {
     room.onMessage('lobby', (s: LobbyState) => {
       const prev = this.lobby?.phase;
       this.lobby = s;
-      if (s.phase === 'countdown' && prev !== 'countdown' && prev !== 'paused') this.reset();
+      // Only a new match restarts the input counter, not a new round.
+      if (s.phase === 'countdown' && (!prev || prev === 'lobby' || prev === 'over')) this.reset();
       this.h.lobby(s);
     });
     room.onMessage('result', (r: { winner: number; reason: string }) => this.h.result(r.winner, r.reason));
@@ -138,7 +141,14 @@ export class Online {
     this.pending = this.pending.filter((i) => i.seq > s.ack[this.me]!);
     if (this.pending.length > 40) this.pending.splice(0, this.pending.length - 40);
     const world: World = { tick: s.tick, fighters: structuredClone(s.fighters), projectiles: [], events: [], nextId: 1 };
-    if (s.phase === 'fight') for (const input of this.pending) stepFighter(world, this.me, input);
+    const own = world.fighters[this.me]!;
+    this.prev = { x: own.x, y: own.y, z: own.z };
+    if (s.phase === 'fight') {
+      for (const input of this.pending) {
+        this.prev = { x: own.x, y: own.y, z: own.z };
+        stepFighter(world, this.me, input);
+      }
+    }
     if (before) {
       const after = world.fighters[this.me]!;
       const dx = before.x + this.error.x - after.x;
@@ -157,6 +167,8 @@ export class Online {
     this.pending.push(input);
     this.room.send('in', input);
     this.predicted.events = [];
+    const own = this.predicted.fighters[this.me]!;
+    this.prev = { x: own.x, y: own.y, z: own.z };
     stepFighter(this.predicted, this.me, input);
   }
 
@@ -202,13 +214,15 @@ export class Online {
     this.error.x *= decay; this.error.y *= decay; this.error.z *= decay;
     const mine = this.predicted.fighters[this.me]!;
     const fighting = latest.phase === 'fight';
+    // Blend between ticks; jumps such as teleports are shown immediately.
+    const smoothstep = (from: number, to: number) => (fighting && Math.abs(to - from) < 1 ? from + (to - from) * alpha : to);
     const self: Fighter = {
       ...mine,
       // Health, energy and guard always come from the server.
       hp: latest.fighters[this.me]!.hp,
-      x: mine.x + this.error.x + (fighting ? mine.vx * alpha * DT : 0),
-      y: mine.y + this.error.y,
-      z: mine.z + this.error.z + (fighting ? mine.vz * alpha * DT : 0),
+      x: smoothstep(this.prev.x, mine.x) + this.error.x,
+      y: smoothstep(this.prev.y, mine.y) + this.error.y,
+      z: smoothstep(this.prev.z, mine.z) + this.error.z,
     };
     const fighters = (this.me === 0 ? [self, other] : [other, self]) as [Fighter, Fighter];
     const ticks: [number, number] = [0, 0];

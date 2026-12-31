@@ -59,6 +59,20 @@ async function until(p, fn, ms = 20000) {
     await sleep(100);
   }
 }
+/** Walk toward the opponent with whichever keys match the current camera direction. */
+async function approach(p, ms) {
+  const keys = await p.page.evaluate(() => {
+    const { online, scene } = window.__fg;
+    const me = online.snap.fighters[online.me];
+    const foe = online.snap.fighters[1 - online.me];
+    const rel = Math.atan2(foe.x - me.x, foe.z - me.z) - scene.heading;
+    const fwd = Math.cos(rel), right = -Math.sin(rel);
+    return [fwd > 0.38 && 'KeyW', fwd < -0.38 && 'KeyS', right > 0.38 && 'KeyD', right < -0.38 && 'KeyA'].filter(Boolean);
+  });
+  for (const k of keys) await p.page.keyboard.down(k);
+  await sleep(ms);
+  for (const k of keys) await p.page.keyboard.up(k);
+}
 const hold = async (p, key, ms) => { await p.page.keyboard.down(key); await sleep(ms); await p.page.keyboard.up(key); };
 const gap = (s) => Math.hypot(s.fighters[0].x - s.fighters[1].x, s.fighters[0].z - s.fighters[1].z);
 
@@ -117,7 +131,7 @@ try {
   check('cooldown and energy sync', (await state(B)).fighters[0].energy < 100);
 
   // Walk in and punch.
-  for (let i = 0; i < 30 && gap(await state(A)) > 1.6; i++) await hold(A, 'KeyW', 150);
+  for (let i = 0; i < 30 && gap(await state(A)) > 1.6; i++) await approach(A, 150);
   h0 = await hp();
   await A.page.screenshot({ path: 'test-output/fight.png' });
   for (let i = 0; i < 4; i++) { await hold(A, 'KeyJ', 60); await sleep(200); }
@@ -166,14 +180,19 @@ try {
   check('input works after rejoining', Math.hypot(x1.x - x0.x, x1.z - x0.z) > 0.8);
 
   // Finish: ultimate plus repeated attacks until K.O.
-  const deadline = Date.now() + 150000;
-  while ((await state(A)).phase === 'fight' && Date.now() < deadline) {
+  const deadline = Date.now() + 400000;
+  const rounds = new Set();
+  while (Date.now() < deadline) {
     const s = await state(A);
-    if (gap(s) > 1.8) await hold(A, 'KeyW', 150);
+    if (s.lobby.phase === 'over') break;
+    if (s.phase === 'fight') rounds.add(s.lobby.score.join('-'));
+    if (s.phase !== 'fight') await sleep(300);
+    else if (gap(s) > 1.8) await approach(A, 150);
     else { for (const k of ['KeyK', 'Digit3', 'KeyR', 'KeyL']) { await hold(A, k, 50); await sleep(250); } }
   }
   const ra = await until(A, (s) => s.lobby.phase === 'over');
   const rb = await until(B, (s) => s.lobby.phase === 'over');
+  check('best of three: two rounds won', rounds.has('1-0') && ra.lobby.score[0] === 2 && rb.lobby.score[0] === 2, `${ra.lobby.score.join('-')}`);
   check('both clients agree on the winner', ra.lobby.winner === rb.lobby.winner && ra.lobby.winner === 0, ra.lobby.reason);
   await A.page.waitForSelector('.big-result', { timeout: 10000 });
   await B.page.waitForSelector('.big-result', { timeout: 10000 });
@@ -184,6 +203,11 @@ try {
   await B.page.click('[data-a=rematch]');
   const re = await until(A, (s) => s.phase === 'fight');
   check('rematch restarts with full health', re.fighters[1].hp === 1080);
+  const r0 = (await state(B)).fighters[0];
+  await hold(A, 'KeyA', 600);
+  await sleep(700);
+  const r1 = (await state(B)).fighters[0];
+  check('controls work after a rematch', Math.hypot(r1.x - r0.x, r1.z - r0.z) > 0.8);
 
   await B.page.click('.pause-btn');
   await B.page.click('[data-a=quit]');

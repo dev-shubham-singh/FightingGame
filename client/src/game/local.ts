@@ -1,5 +1,5 @@
 import {
-  Btn, CHARS, CpuPlayer, MATCH_SECONDS, NEUTRAL, TICK_RATE, createWorld, matchResult, stepWorld,
+  Btn, CHARS, CpuPlayer, MATCH_SECONDS, NEUTRAL, TICK_RATE, createWorld, matchResult, matchWinner, nextRound, stepAftermath, stepWorld, ROUND_BREAK_TICKS,
   type CharId, type GameEvent, type Input, type Level, type World,
 } from '@fg/shared';
 import type { FrameView } from '../render/scene';
@@ -11,13 +11,16 @@ export type Stick = { mx: number; mz: number; b: number };
 export class LocalMatch {
   world: World;
   dummy: DummyMode = 'idle';
-  phase: 'countdown' | 'fight' | 'over' = 'fight';
+  phase: 'countdown' | 'fight' | 'roundover' | 'over' = 'fight';
+  round = 1;
+  score: [number, number] = [0, 0];
+  private prev: { x: number; y: number; z: number; yaw: number }[] = [];
   timer = 0;
   /** 0 you, 1 CPU, -1 draw. */
   winner: number | null = null;
   private events: GameEvent[] = [];
   private seq = 0;
-  private cpu: CpuPlayer;
+  private cpu!: CpuPlayer;
 
   constructor(a: CharId, b: CharId, readonly kind: 'cpu' | 'training', readonly level: Level = 'medium') {
     this.world = createWorld(a, b);
@@ -37,6 +40,7 @@ export class LocalMatch {
   }
 
   tick(move: Stick) {
+    this.prev = this.world.fighters.map((f) => ({ x: f.x, y: f.y, z: f.z, yaw: f.yaw }));
     if (this.phase === 'countdown') {
       if (--this.timer <= 0) {
         this.phase = 'fight';
@@ -45,18 +49,43 @@ export class LocalMatch {
       return;
     }
     this.world.events = [];
-    // After the K.O. keep simulating briefly-quiet fighters so the fall finishes.
-    const over = this.phase === 'over';
-    stepWorld(this.world, [{ seq: ++this.seq, ...(over ? NEUTRAL : move) }, over ? NEUTRAL : this.opponent()]);
-    this.events.push(...this.world.events);
-    if (this.kind === 'training') this.refill();
-    else if (!over) {
-      const result = matchResult(this.world, --this.timer);
-      if (result !== null) {
-        this.phase = 'over';
-        this.winner = result;
-      }
+    if (this.phase === 'roundover' || this.phase === 'over') {
+      stepAftermath(this.world);
+      this.events.push(...this.world.events);
+      if (this.phase === 'roundover' && --this.timer <= 0) this.startRound();
+      return;
     }
+    stepWorld(this.world, [{ seq: ++this.seq, ...move }, this.opponent()]);
+    this.events.push(...this.world.events);
+    if (this.kind === 'training') {
+      this.refill();
+      return;
+    }
+    const result = matchResult(this.world, --this.timer);
+    if (result === null) return;
+    if (result >= 0) this.score[result]!++;
+    const winner = matchWinner(this.score, this.round);
+    if (winner !== null) {
+      this.phase = 'over';
+      this.winner = winner;
+    } else {
+      this.phase = 'roundover';
+      this.roundWinner = result;
+      this.timeUp = this.timer <= 0;
+      this.timer = ROUND_BREAK_TICKS;
+    }
+  }
+
+  roundWinner = -1;
+  timeUp = false;
+
+  private startRound() {
+    this.round++;
+    this.world = nextRound(this.world);
+    this.cpu = new CpuPlayer(1, this.level);
+    this.prev = [];
+    this.phase = 'countdown';
+    this.timer = 3 * TICK_RATE;
   }
 
   /** Keep practice going: restore health and energy. */
@@ -74,8 +103,16 @@ export class LocalMatch {
     return e;
   }
 
+  /** Positions are blended between the last two ticks so motion stays smooth on any display. */
   view(alpha: number): FrameView {
-    const [a, b] = this.world.fighters;
-    return { fighters: this.world.fighters, ticks: [a.t + alpha, b.t + alpha], projectiles: this.world.projectiles, me: 0 };
+    const fighters = this.world.fighters.map((f, i) => {
+      const p = this.prev[i];
+      if (!p || Math.hypot(f.x - p.x, f.z - p.z) > 1) return f;
+      const mix = (a: number, b: number) => a + (b - a) * alpha;
+      const turn = Math.atan2(Math.sin(f.yaw - p.yaw), Math.cos(f.yaw - p.yaw));
+      return { ...f, x: mix(p.x, f.x), y: mix(p.y, f.y), z: mix(p.z, f.z), yaw: p.yaw + turn * alpha };
+    }) as World['fighters'];
+    const [a, b] = fighters;
+    return { fighters, ticks: [a.t + alpha, b.t + alpha], projectiles: this.world.projectiles, me: 0 };
   }
 }

@@ -78,3 +78,16 @@ console.log('sim tests passed');
   assert(duel('hard', 'medium') >= 0.65, 'hard beats medium');
   console.log('cpu tests passed');
 }
+
+// Best of three.
+{
+  const { matchWinner, nextRound } = await import('../shared/src/index');
+  assert(matchWinner([1, 0], 1) === null && matchWinner([1, 1], 2) === null);
+  assert(matchWinner([2, 0], 2) === 0 && matchWinner([1, 2], 3) === 1);
+  assert(matchWinner([1, 1], 3) === -1 && matchWinner([1, 0], 3) === 0);
+  const w1 = createWorld('raizen', 'kairu');
+  w1.fighters[0].energy = 60; w1.fighters[1].hp = 0;
+  const w2 = nextRound(w1);
+  assert(w2.fighters[1].hp === 1080 && w2.fighters[0].energy === 60);
+  console.log('round tests passed');
+}

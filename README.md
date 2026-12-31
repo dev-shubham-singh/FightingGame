@@ -68,6 +68,9 @@ RT ultimate, Menu pause. Menus work with the D-pad, A and B. Press any button on
 - **iPhone:** Safari has no full screen button for games; use Share → Add to Home Screen.
 - **Offline:** open the game once with internet and it is cached. VS CPU and Training then work without a connection.
 
+- **Rounds:** VS CPU and online matches are best of 3. Energy carries over between rounds.
+- **Screen shake:** off by default; switch on in Settings.
+
 - **Combos:** light × 3; cancel a light hit into kick, heavy or an ability.
 - **Perfect dodge / parry:** dodge or block just before impact, then attack to counter.
 - **Guard break:** heavy attacks drain the yellow guard bar.

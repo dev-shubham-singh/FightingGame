@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, type ArenaId } from '@fg/shared';
 
-export interface Breakable { mesh: THREE.Object3D; pos: THREE.Vector3; color: number; }
+export interface Breakable { mesh: THREE.Object3D; pos: THREE.Vector3; color: number; broken: boolean; }
 export interface Arena {
   group: THREE.Group;
   breakables: Breakable[];
@@ -58,6 +58,19 @@ function groundTexture(t: Theme, seed: number) {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
+}
+
+let dot: THREE.Texture | null = null;
+function dotTexture() {
+  if (dot) return dot;
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#fff';
+  g.beginPath();
+  g.arc(16, 16, 14, 0, 7);
+  g.fill();
+  return (dot = new THREE.CanvasTexture(c));
 }
 
 /** Procedural arena. `detail` scales instance counts per graphics preset. */
@@ -133,7 +146,7 @@ export function buildArena(id: ArenaId, detail: number): Arena {
 
   const breakable = (mesh: THREE.Object3D, color: string) => {
     group.add(mesh);
-    breakables.push({ mesh, pos: mesh.position.clone(), color: new THREE.Color(color).getHex() });
+    breakables.push({ mesh, pos: mesh.position.clone(), color: new THREE.Color(color).getHex(), broken: false });
   };
   const shadowed = (m: THREE.Mesh) => ((m.castShadow = true), (m.receiveShadow = true), m);
 
@@ -211,7 +224,7 @@ export function buildArena(id: ArenaId, detail: number): Arena {
   for (let i = 0; i < count; i++) pos.set([(r() - 0.5) * 44, r() * 12, (r() - 0.5) * 44], i * 3);
   const dustGeo = own(new THREE.BufferGeometry());
   dustGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const dust = new THREE.Points(dustGeo, own(new THREE.PointsMaterial({ color: t.petal, size: id === 'forest' ? 0.14 : 0.08, transparent: true, opacity: 0.85 })));
+  const dust = new THREE.Points(dustGeo, own(new THREE.PointsMaterial({ color: t.petal, size: id === 'forest' ? 0.09 : 0.06, map: dotTexture(), alphaTest: 0.5, transparent: true, opacity: 0.85 })));
   dust.frustumCulled = false;
   group.add(dust);
 

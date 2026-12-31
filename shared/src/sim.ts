@@ -7,6 +7,9 @@ export const ARENA_RADIUS = 14;
 export const MATCH_SECONDS = 180;
 export const MAX_ENERGY = 100;
 export const MAX_GUARD = 100;
+export const ROUNDS = 3;
+export const ROUNDS_TO_WIN = 2;
+export const ROUND_BREAK_TICKS = 150;
 
 const GRAVITY = 30;
 const JUMP_V = 11;
@@ -483,4 +486,31 @@ export function matchResult(w: World, timeLeftTicks: number): number | null {
   const ra = a.hp / CHARS[a.char].maxHp;
   const rb = b.hp / CHARS[b.char].maxHp;
   return Math.abs(ra - rb) < 1e-6 ? -1 : ra > rb ? 0 : 1;
+}
+
+/** Match winner (0, 1, or -1 for a draw) once decided, else null. */
+export function matchWinner(score: [number, number], played: number): number | null {
+  if (score[0] >= ROUNDS_TO_WIN) return 0;
+  if (score[1] >= ROUNDS_TO_WIN) return 1;
+  if (played < ROUNDS) return null;
+  return score[0] === score[1] ? -1 : score[0] > score[1] ? 0 : 1;
+}
+
+/** Fresh round with full health; earned energy carries over. */
+export function nextRound(prev: World): World {
+  const w = createWorld(prev.fighters[0].char, prev.fighters[1].char);
+  w.tick = prev.tick;
+  w.nextId = prev.nextId;
+  w.fighters.forEach((f, i) => (f.energy = prev.fighters[i]!.energy));
+  return w;
+}
+
+/** Lets the knockout play out after a round without anyone taking more damage. */
+export function stepAftermath(w: World) {
+  w.projectiles = [];
+  for (const f of w.fighters) {
+    f.inv = 2;
+    f.buffer = 0;
+  }
+  stepWorld(w, [NEUTRAL, NEUTRAL]);
 }

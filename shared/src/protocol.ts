@@ -1,6 +1,6 @@
 import type { ArenaId, CharId, Fighter, GameEvent, Projectile } from './types';
 
-export type Phase = 'lobby' | 'countdown' | 'fight' | 'paused' | 'over';
+export type Phase = 'lobby' | 'countdown' | 'fight' | 'roundover' | 'paused' | 'over';
 
 export interface LobbyPlayer {
   name: string;
@@ -22,12 +22,15 @@ export interface LobbyState {
   /** 0 | 1 winner, -1 draw, null if no result yet. */
   winner: number | null;
   reason: string;
+  score: [number, number];
 }
 
 export interface Snapshot {
   tick: number;
   phase: Phase;
-  /** Countdown or match ticks remaining. */
+  round: number;
+  score: [number, number];
+  /** Countdown, round or break ticks remaining. */
   timer: number;
   fighters: [Fighter, Fighter];
   projectiles: Projectile[];

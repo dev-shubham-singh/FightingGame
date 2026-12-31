@@ -171,7 +171,7 @@ function beginLocal(match: LocalMatch, arena: ArenaId, names: [string, string]) 
   scene.setArena(arena);
   scene.reset();
   playing(true);
-  hud.setup(names, [0, 0]);
+  hud.setup(names);
 }
 
 function startCpu() {
@@ -186,7 +186,7 @@ function showCpuResult(match: LocalMatch) {
     const w = match.winner;
     screen(
       `<div class="big-result ${w === 0 ? '' : 'lose'}">${w === 0 ? 'Victory' : w === 1 ? 'Defeat' : 'Draw'}</div>
-       <p class="sub">${match.timer <= 0 ? 'Time up' : 'K.O.'} · CPU ${match.level}</p>
+       <p class="sub">Rounds ${match.score[0]} – ${match.score[1]} · CPU ${match.level}</p>
        <div class="row"><button class="primary" data-a="rematch">Rematch</button><button data-a="change">Change fighters</button><button data-a="quit">Main menu</button></div>`,
       { rematch: startCpu, change: () => { local = null; mode = 'menu'; showCpu(); }, quit: showMenu },
     );
@@ -278,12 +278,12 @@ function onLobby(s: LobbyState) {
   } else {
     ensureFighters(a.char, b.char);
     scene.setArena(s.arena);
-    if (lastPhase !== 'countdown' && lastPhase !== 'fight' && lastPhase !== 'paused') {
+    if (!['countdown', 'fight', 'roundover', 'paused'].includes(lastPhase)) {
       scene.reset();
       paused = false;
       playing(true);
     } else if (!paused && ui.innerHTML && !controls.enabled) playing(true);
-    hud.setup([a.name, b.name], [a.wins, b.wins]);
+    hud.setup([a.name, b.name]);
     lastPhase = s.phase;
   }
 }
@@ -345,7 +345,7 @@ function showResult(winner: number, reason: string) {
     const opponentHere = !!online.lobby?.players[1 - meSlot]?.present;
     const title = winner < 0 ? 'Draw' : winner === meSlot ? 'Victory' : 'Defeat';
     screen(
-      `<div class="big-result ${winner === meSlot ? '' : 'lose'}">${title}</div><p class="sub">${esc(reason)}</p>
+      `<div class="big-result ${winner === meSlot ? '' : 'lose'}">${title}</div><p class="sub">Rounds ${s?.score[meSlot] ?? 0} – ${s?.score[1 - meSlot] ?? 0} · ${esc(reason)}</p>
        <div class="row">${opponentHere && s?.phase === 'over' ? `<button class="primary" data-a="rematch" ${me?.rematch ? 'disabled' : ''}>${me?.rematch ? 'Waiting for opponent…' : online.lobby?.players[1 - meSlot]?.rematch ? 'Accept rematch' : 'Rematch'}</button>` : ''}
        <button data-a="lobby">Return to lobby</button><button data-a="quit">Main menu</button></div>`,
       {
@@ -422,6 +422,7 @@ function showSettings(back: () => void) {
       <label>Effects volume</label><input id="sfx" type="range" min="0" max="1" step="0.05" value="${audio.sfxVolume}">
       <label>Music volume</label><input id="music" type="range" min="0" max="1" step="0.05" value="${audio.musicVolume}">
       <label>Full screen on phone</label><select id="fs">${['on', 'off'].map((v) => `<option ${v === store.get('fullscreen', 'on') ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <label>Screen shake</label><select id="shake">${['off', 'on'].map((v) => `<option ${v === store.get('shake', 'off') ? 'selected' : ''}>${v}</option>`).join('')}</select>
       <label>Game server</label><input class="input" id="server" placeholder="${esc((import.meta.env.VITE_SERVER_URL as string) || 'wss://your-server')}" value="${esc(store.get('server', ''))}">
      </div>
      <p class="keys">Xbox controller: left stick move · right stick camera · X punch · Y heavy · B kick · A jump · RB dodge · LB block · LT + X / Y / B abilities · RT ultimate · Menu button pause</p>
@@ -439,6 +440,9 @@ function showSettings(back: () => void) {
         url = url.replace(/^http/, 'ws').replace(/\/$/, '');
         if (url && !/^wss?:\/\//.test(url)) url = `wss://${url}`;
         store.set('server', url);
+        const shake = ui.querySelector<HTMLSelectElement>('#shake')!.value;
+        store.set('shake', shake);
+        scene.shakeEnabled = shake === 'on';
         store.set('fullscreen', ui.querySelector<HTMLSelectElement>('#fs')!.value);
         back();
       },
@@ -472,6 +476,11 @@ let calloutUntil = 0;
 let last = performance.now();
 let acc = 0;
 let wasCounting = false;
+
+function roundCall(winner: number, me: number, timeUp: boolean) {
+  const result = winner < 0 ? 'Round drawn' : winner === me ? 'You win the round' : 'Round lost';
+  return `${timeUp ? 'TIME' : 'K.O.'}\n${result}`;
+}
 
 function handlePad(dt: number) {
   const pad = readPad();
@@ -511,12 +520,16 @@ function frame(now: number) {
   if (local) {
     view = local.view(paused ? 0 : alpha);
     events = local.takeEvents();
-    if (local.kind === 'training') info = `Training · dummy: ${local.dummy} · ${info}`;
+    if (local.kind === 'training') {
+      hud.setRounds(null);
+      info = `Training · dummy: ${local.dummy} · ${info}`;
+    }
     else {
       seconds = Math.ceil(local.timer / TICK_RATE);
       info = `CPU ${local.level} · ${info}`;
+      hud.setRounds(local.score);
       if (local.phase === 'countdown') {
-        announce = String(Math.max(1, seconds));
+        announce = `ROUND ${local.round}\n${Math.max(1, seconds)}`;
         seconds = 180;
         wasCounting = true;
       } else if (wasCounting && local.phase === 'fight') {
@@ -524,7 +537,10 @@ function frame(now: number) {
         goUntil = now + 900;
         audio.play('go');
       }
-      if (local.phase === 'over') {
+      if (local.phase === 'roundover') {
+        announce = roundCall(local.roundWinner, 0, local.timeUp);
+        seconds = 0;
+      } else if (local.phase === 'over') {
         announce = local.timer <= 0 ? 'TIME' : 'K.O.';
         if (!resultShown) {
           resultShown = true;
@@ -538,8 +554,9 @@ function frame(now: number) {
     const s = online.snap;
     seconds = Math.ceil(s.timer / TICK_RATE);
     info = `Ping ${online.ping} ms · ${info}`;
+    hud.setRounds(s.score);
     if (s.phase === 'countdown') {
-      announce = String(Math.max(1, seconds));
+      announce = `ROUND ${s.round}\n${Math.max(1, seconds)}`;
       seconds = 180;
       wasCounting = true;
     } else if (wasCounting && s.phase === 'fight') {
@@ -549,6 +566,11 @@ function frame(now: number) {
     } else if (s.phase === 'paused') {
       announce = `Opponent disconnected\n${seconds}s`;
       seconds = -1;
+    } else if (s.phase === 'roundover') {
+      const [a, b] = s.fighters;
+      const winner = a.hp === b.hp ? -1 : a.hp / CHARS[a.char].maxHp > b.hp / CHARS[b.char].maxHp ? 0 : 1;
+      announce = roundCall(winner, online.me, a.hp > 0 && b.hp > 0);
+      seconds = 0;
     } else if (s.phase === 'over') announce = 'K.O.';
     if (now < goUntil) announce = 'FIGHT!';
   }
@@ -564,6 +586,7 @@ function frame(now: number) {
 }
 
 scene.setPreset(store.get('quality', 'auto') as Preset | 'auto');
+scene.shakeEnabled = store.get('shake', 'off') === 'on';
 showMenu();
 requestAnimationFrame(frame);
 

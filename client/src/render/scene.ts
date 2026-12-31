@@ -37,6 +37,9 @@ export class GameScene {
   private camLook = new THREE.Vector3(0, 1, 0);
   private camYaw = 0;
   private shake = 0;
+  private snapCamera = true;
+  /** Screen shake on big impacts; off unless enabled in Settings. */
+  shakeEnabled = false;
   private time = 0;
   private beams = new Map<number, number>();
   /** Player-controlled camera offset. */
@@ -114,8 +117,9 @@ export class GameScene {
     this.effects.clear();
     this.debris.clear();
     this.beams.clear();
-    this.arena?.breakables.forEach((b) => (b.mesh.visible = true));
+    this.arena?.breakables.forEach((b) => { b.broken = false; b.mesh.visible = true; });
     this.look.yaw = this.look.pitch = 0;
+    this.snapCamera = true;
   }
 
   color(i: number) {
@@ -124,7 +128,8 @@ export class GameScene {
 
   private breakNear(x: number, z: number, radius: number) {
     for (const b of this.arena?.breakables ?? []) {
-      if (!b.mesh.visible || Math.hypot(b.pos.x - x, b.pos.z - z) > radius) continue;
+      if (b.broken || Math.hypot(b.pos.x - x, b.pos.z - z) > radius) continue;
+      b.broken = true;
       b.mesh.visible = false;
       this.debris.spawn(b.pos, b.color, Math.round(12 * this.quality.particles) + 4);
       this.effects.burst(b.pos.x, 1.5, b.pos.z, '#d8c8b0', 24, 5, 0.6, 0.8);
@@ -334,37 +339,64 @@ export class GameScene {
     this.debris.update(dt);
     this.camera.position.copy(this.camPos);
     if (this.shake > 0.001) {
-      this.camera.position.x += (Math.random() - 0.5) * this.shake * 0.5;
-      this.camera.position.y += (Math.random() - 0.5) * this.shake * 0.5;
-      this.shake *= Math.exp(-6 * dt);
+      // A short, small vertical bump rather than random jitter.
+      if (this.shakeEnabled) this.camera.position.y += Math.sin(this.time * 45) * Math.min(this.shake, 0.6) * 0.12;
+      this.shake *= Math.exp(-10 * dt);
     }
     this.camera.lookAt(this.camLook);
+    this.clearView(view);
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** Hide any pillar standing between the camera and a fighter. */
+  private clearView(view: FrameView | null) {
+    const cam = this.camera.position;
+    for (const b of this.arena?.breakables ?? []) {
+      if (b.broken) continue;
+      b.mesh.visible = !view?.fighters.some((f) => {
+        const dx = f.x - cam.x;
+        const dz = f.z - cam.z;
+        const along = Math.max(0, Math.min(0.95, ((b.pos.x - cam.x) * dx + (b.pos.z - cam.z) * dz) / (dx * dx + dz * dz || 1)));
+        return Math.hypot(b.pos.x - cam.x - dx * along, b.pos.z - cam.z - dz * along) < 1.8;
+      });
+    }
+  }
+
+  /**
+   * A steady fighting-game camera. It frames the midpoint of the two fighters and keeps
+   * its direction, turning slowly only when the opponent would otherwise end up behind it.
+   */
   private followCamera(view: FrameView, dt: number) {
     const me = view.fighters[view.me]!;
     const foe = view.fighters[1 - view.me]!;
     const dx = foe.x - me.x;
     const dz = foe.z - me.z;
     const dist = Math.hypot(dx, dz);
-    if (dist > 0.8) {
-      const want = Math.atan2(dx, dz);
-      this.camYaw += Math.atan2(Math.sin(want - this.camYaw), Math.cos(want - this.camYaw)) * (1 - Math.exp(-(dist > 2.5 ? 3 : 0.8) * dt));
+    const line = Math.atan2(dx, dz);
+    if (this.snapCamera) this.camYaw = line - 0.6;
+    else if (dist > 2.5) {
+      const off = Math.atan2(Math.sin(line - this.camYaw), Math.cos(line - this.camYaw));
+      // Free zone of 80 degrees either side: inside it the camera does not rotate at all.
+      const excess = Math.sign(off) * Math.max(0, Math.abs(off) - 1.4);
+      this.camYaw += Math.max(-0.9, Math.min(0.9, excess * 1.5)) * dt;
+      // Drift slightly when lined up, so your fighter does not hide the opponent.
+      if (Math.abs(off) < 0.3 && dist < 7) this.camYaw -= (off >= 0 ? 0.3 : -0.3) * dt;
     }
     const yaw = this.camYaw + this.look.yaw;
-    const back = 4.6 + Math.min(dist, 14) * 0.28;
-    // Offset sideways so your fighter does not hide the opponent.
-    // Wider angle at close range.
-    const side = Math.max(1.6, 4 - dist * 0.45);
-    const target = new THREE.Vector3(
-      me.x - Math.sin(yaw) * back - Math.cos(yaw) * side,
-      2.5 + me.y * 0.5 + this.look.pitch * 4 + dist * 0.06,
-      me.z - Math.cos(yaw) * back + Math.sin(yaw) * side,
-    );
-    this.camPos.lerp(target, 1 - Math.exp(-10 * dt));
-    const lookAt = new THREE.Vector3(me.x + dx * 0.55, 1.15 + (me.y + foe.y) * 0.4, me.z + dz * 0.55);
-    this.camLook.lerp(lookAt, 1 - Math.exp(-10 * dt));
+    const midX = (me.x + foe.x) / 2;
+    const midZ = (me.z + foe.z) / 2;
+    const back = 6.4 + Math.min(dist, 20) * 0.55;
+    const target = new THREE.Vector3(midX - Math.sin(yaw) * back, 3.1 + dist * 0.12 + this.look.pitch * 4, midZ - Math.cos(yaw) * back);
+    const lookAt = new THREE.Vector3(midX, 1.1 + Math.max(me.y, foe.y) * 0.15, midZ);
+    if (this.snapCamera) {
+      this.camPos.copy(target);
+      this.camLook.copy(lookAt);
+      this.snapCamera = false;
+      return;
+    }
+    const k = 1 - Math.exp(-6 * dt);
+    this.camPos.lerp(target, k);
+    this.camLook.lerp(lookAt, k);
   }
 
   /** Camera heading used to turn stick input into world directions. */

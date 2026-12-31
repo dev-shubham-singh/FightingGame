@@ -1,4 +1,4 @@
-import { Btn, CHARS, MAX_ENERGY, MAX_GUARD, MOVES, TICK_RATE, type Fighter } from '@fg/shared';
+import { Btn, CHARS, MAX_ENERGY, MAX_GUARD, MOVES, ROUNDS_TO_WIN, TICK_RATE, type Fighter } from '@fg/shared';
 import type { Controls } from '../input/controls';
 
 const el = <T extends HTMLElement = HTMLElement>(root: ParentNode, sel: string) => root.querySelector(sel) as T;
@@ -35,10 +35,9 @@ export class Hud {
     }
   }
 
-  setup(names: [string, string], wins: [number, number]) {
+  setup(names: [string, string]) {
     this.root.querySelectorAll('.pl').forEach((pl, i) => {
       this.set(pl.querySelector('.name span')!, names[i]!);
-      this.set(pl.querySelector('.wins')!, '★'.repeat(Math.min(wins[i]!, 5)));
     });
   }
 
@@ -70,6 +69,11 @@ export class Hud {
       tem.hidden = cd <= 0;
       this.set(tem, String(cd));
     });
+  }
+
+  /** Rounds won by each side; pass null to hide (training). */
+  setRounds(score: [number, number] | null) {
+    this.root.querySelectorAll('.wins').forEach((w, i) => this.set(w, score ? '●'.repeat(score[i]!) + '○'.repeat(ROUNDS_TO_WIN - score[i]!) : ''));
   }
 
   /** Shows keyboard or controller hints on the ability bar. */

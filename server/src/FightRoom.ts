@@ -1,6 +1,6 @@
 import { Room, type Client, matchMaker } from '@colyseus/core';
 import {
-  ARENAS, CHARS, MATCH_SECONDS, NEUTRAL, TICK_RATE, createWorld, matchResult, sanitizeInput, stepWorld,
+  ARENAS, CHARS, MATCH_SECONDS, NEUTRAL, TICK_RATE, createWorld, matchResult, matchWinner, nextRound, sanitizeInput, stepAftermath, stepWorld, ROUND_BREAK_TICKS,
   type ArenaId, type CharId, type GameEvent, type Input, type LobbyPlayer, type LobbyState, type Phase, type Snapshot, type World,
 } from '@fg/shared';
 
@@ -27,6 +27,8 @@ export class FightRoom extends Room {
   private ack: [number, number] = [0, 0];
   private starved: [number, number] = [0, 0];
   private timer = 0;
+  private round = 1;
+  private score: [number, number] = [0, 0];
   private winner: number | null = null;
   private reason = '';
   private pending: GameEvent[] = [];
@@ -130,7 +132,7 @@ export class FightRoom extends Room {
     this.players[i]!.ready = false;
     this.queues[i] = [];
     this.last[i] = NEUTRAL;
-    if (this.phase === 'fight' || this.phase === 'countdown') {
+    if (this.phase === 'fight' || this.phase === 'countdown' || this.phase === 'roundover') {
       this.resumePhase = this.phase;
       this.phase = 'paused';
       this.pauseLeft = RECONNECT_SECONDS * TICK_RATE;
@@ -162,7 +164,7 @@ export class FightRoom extends Room {
     if (i < 0) return;
     this.slots[i] = '';
     const other = 1 - i;
-    const inMatch = this.phase === 'fight' || this.phase === 'countdown' || this.phase === 'paused';
+    const inMatch = this.phase !== 'lobby' && this.phase !== 'over';
     this.players[i] = emptyPlayer(this.players[i]!.char);
     if (inMatch && this.players[other]!.present) {
       this.finish(other, 'Opponent left the match');
@@ -191,6 +193,11 @@ export class FightRoom extends Room {
     for (const f of this.world.fighters) f.energy = START_ENERGY;
     this.queues = [[], []];
     this.last = [NEUTRAL, NEUTRAL];
+    // Clients restart their input counter for a new match.
+    this.ack = [0, 0];
+    this.starved = [0, 0];
+    this.round = 1;
+    this.score = [0, 0];
     this.pending = [];
     this.winner = null;
     this.reason = '';
@@ -252,8 +259,29 @@ export class FightRoom extends Room {
       this.timer--;
       const result = matchResult(this.world, this.timer);
       if (result !== null) {
-        this.finish(result, this.timer <= 0 ? 'Time up' : 'K.O.');
-        return;
+        if (result >= 0) this.score[result]!++;
+        const reason = this.timer <= 0 ? 'Time up' : 'K.O.';
+        const winner = matchWinner(this.score, this.round);
+        if (winner !== null) {
+          this.finish(winner, reason);
+          return;
+        }
+        this.phase = 'roundover';
+        this.timer = ROUND_BREAK_TICKS;
+        this.sendLobby();
+      }
+    } else if (this.phase === 'roundover') {
+      this.world.events = [];
+      stepAftermath(this.world);
+      this.pending.push(...this.world.events);
+      if (--this.timer <= 0) {
+        this.round++;
+        this.world = nextRound(this.world);
+        this.queues = [[], []];
+        this.last = [NEUTRAL, NEUTRAL];
+        this.phase = 'countdown';
+        this.timer = COUNTDOWN_TICKS;
+        this.sendLobby();
       }
     } else if (this.phase === 'paused') {
       this.pauseLeft = Math.max(0, this.pauseLeft - 1);
@@ -269,6 +297,8 @@ export class FightRoom extends Room {
   private broadcastSnapshot() {
     const snap: Snapshot = {
       tick: this.world.tick,
+      round: this.round,
+      score: this.score,
       phase: this.phase,
       timer: this.phase === 'paused' ? this.pauseLeft : this.timer,
       fighters: this.world.fighters,
@@ -290,6 +320,7 @@ export class FightRoom extends Room {
       players: this.players,
       winner: this.winner,
       reason: this.reason,
+      score: this.score,
     };
     if (to) to.send('lobby', state);
     else this.broadcast('lobby', state);

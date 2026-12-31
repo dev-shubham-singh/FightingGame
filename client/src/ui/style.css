@@ -54,7 +54,8 @@ button.primary { background: linear-gradient(180deg, #ffd45c, #e98a12); color: #
 .bar.gd { height: 4px; width: 55%; } .bar.gd i { background: var(--gold); }
 .pl.right .bar.en, .pl.right .bar.gd { margin-left: auto; }
 .timer { font-size: 26px; background: var(--panel); padding: 2px 18px; clip-path: polygon(0 0, 100% 0, 85% 100%, 15% 100%); min-width: 90px; text-align: center; }
-.announce { position: absolute; top: 34%; width: 100%; text-align: center; font-size: clamp(30px, 11vh, 80px); text-shadow: 0 0 20px #000, 0 0 40px var(--blue); white-space: pre-line; }
+.announce { position: absolute; top: 34%; width: 100%; text-align: center; font-size: clamp(30px, 11vh, 80px); text-shadow: 0 0 20px #000, 0 0 40px var(--blue); white-space: pre-line; line-height: 1.1; }
+.pl .wins { color: var(--gold); letter-spacing: 3px; }
 .combo { position: absolute; left: calc(14px + var(--sal)); top: 30%; font-size: 28px; color: var(--gold); text-shadow: 0 2px 6px #000; }
 .info { position: absolute; top: calc(52px + var(--sat)); width: 100%; text-align: center; font-size: 11px; opacity: .8; font-style: normal; text-shadow: 0 1px 3px #000; }
 .pause-btn { position: absolute; pointer-events: auto; left: 50%; transform: translateX(-50%); top: calc(68px + var(--sat)); padding: 3px 16px; font-size: 12px; }
