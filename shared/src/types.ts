@@ -43,6 +43,10 @@ export interface Fighter {
   /** Remaining cooldown ticks for S1, S2, S3, Ult. */
   cd: [number, number, number, number];
   airUsed: boolean;
+  /** Hits taken in the current string, ticks free since, and combo-escape cooldown. */
+  taken: number;
+  free: number;
+  esc: number;
   connected: boolean;
   prevB: number;
   buffer: number;

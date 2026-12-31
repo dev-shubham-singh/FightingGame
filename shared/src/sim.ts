@@ -18,6 +18,13 @@ const DODGE_TICKS = 24;
 const PERFECT_TICKS = 9;
 const PARRY_TICKS = 8;
 const COUNTER_TICKS = 45;
+/** The hit that reaches this count throws the defender clear and ends the combo. */
+export const COMBO_LIMIT = 4;
+/** A defender must stay free this long before a new combo count starts. */
+const COMBO_RESET_TICKS = 30;
+const RECOVERY_INV = 45;
+const ESCAPE_DELAY = 6;
+export const ESCAPE_COOLDOWN = 4 * TICK_RATE;
 
 export function createFighter(char: CharId, side: 0 | 1): Fighter {
   return {
@@ -27,7 +34,7 @@ export function createFighter(char: CharId, side: 0 | 1): Fighter {
     yaw: side === 0 ? Math.PI / 2 : -Math.PI / 2,
     hp: CHARS[char].maxHp, energy: 0, guard: MAX_GUARD,
     act: 'idle', move: '', t: 0, stun: 0, inv: 0, counter: 0, combo: 0, comboT: 0,
-    cd: [0, 0, 0, 0], airUsed: false, connected: true, prevB: 0, buffer: 0, bufferT: 0,
+    cd: [0, 0, 0, 0], airUsed: false, taken: 0, free: 0, esc: 0, connected: true, prevB: 0, buffer: 0, bufferT: 0,
   };
 }
 
@@ -142,6 +149,9 @@ export function stepFighter(w: World, i: number, input: Input) {
 
   for (let k = 0; k < 4; k++) if (f.cd[k]! > 0) f.cd[k]!--;
   if (f.inv > 0) f.inv--;
+  if (f.esc > 0) f.esc--;
+  if (f.act === 'hit' || f.act === 'down' || f.act === 'broken') f.free = 0;
+  else if (f.taken > 0 && ++f.free >= COMBO_RESET_TICKS) f.taken = f.free = 0;
   if (f.counter > 0) f.counter--;
   if (f.comboT > 0 && --f.comboT === 0) f.combo = 0;
   if (f.act !== 'ko') f.energy = Math.min(MAX_ENERGY, f.energy + 0.035);
@@ -168,10 +178,19 @@ export function stepFighter(w: World, i: number, input: Input) {
     case 'hit':
     case 'down':
     case 'broken':
+      // Combo escape: Dodge breaks out of hit stun.
+      if (pressed & Btn.Dodge && f.act !== 'broken' && f.esc === 0 && f.t > ESCAPE_DELAY) {
+        f.esc = ESCAPE_COOLDOWN;
+        f.stun = 0;
+        f.buffer = 0;
+        startDodge(w, i, mx, mz, moving);
+        f.inv = DODGE_TICKS + 8;
+        break;
+      }
       f.vx *= 0.88;
       f.vz *= 0.88;
       if (--f.stun <= 0 && grounded) {
-        if (f.act === 'down') f.inv = 30;
+        if (f.act === 'down') f.inv = Math.max(f.inv, 30);
         if (f.act === 'broken') f.guard = MAX_GUARD * 0.6;
         set(f, 'idle');
       }
@@ -367,10 +386,21 @@ function applyHit(w: World, a: number, mv: Move, fromX: number, fromZ: number) {
   def.counter = 0;
   def.buffer = 0;
   emit(w, 'hit', a, def.x, def.y + 1.1, def.z, { move: mv.id, dmg });
+  def.taken++;
+  def.free = 0;
   if (def.hp <= 0) {
     set(def, 'ko');
     def.vy = Math.max(def.vy, 6);
     emit(w, 'ko', 1 - a, def.x, def.y, def.z);
+  } else if (def.taken >= COMBO_LIMIT) {
+    // Combo limit: thrown clear, and safe until back on their feet.
+    set(def, 'down');
+    def.stun = 40;
+    def.inv = def.stun + RECOVERY_INV;
+    def.taken = 0;
+    def.vx = Math.sin(dir) * 14;
+    def.vz = Math.cos(dir) * 14;
+    def.vy = Math.max(def.vy, 5);
   } else if (mv.knockdown) {
     set(def, 'down');
     def.stun = mv.stun + 24;

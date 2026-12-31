@@ -52,7 +52,8 @@ export class Hud {
     this.set(el(this.root, '.info'), info);
     this.set(el(this.root, '.announce'), announce);
     const f = fighters[me]!;
-    this.set(el(this.root, '.combo'), f.combo > 1 ? `${f.combo} HITS` : '');
+    const trapped = (f.act === 'hit' || f.act === 'down') && f.taken >= 2 && f.esc === 0;
+    this.set(el(this.root, '.combo'), trapped ? 'DODGE to break free!' : f.combo > 1 ? `${f.combo} HITS` : '');
     el(this.root, '.abil').querySelectorAll<HTMLElement>(':scope > div').forEach((box, i) => {
       const mv = MOVES[f.char][SLOTS[i]!]!;
       const cd = Math.ceil(f.cd[i]! / TICK_RATE);

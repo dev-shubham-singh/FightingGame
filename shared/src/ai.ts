@@ -48,6 +48,12 @@ export class CpuPlayer {
     const rnd = this.random;
     if (me.act === 'ko' || foe.act === 'ko') return { seq: 0, mx: 0, mz: 0, b: 0 };
 
+    // Caught in a combo: sometimes break out.
+    if ((me.act === 'hit' || me.act === 'down') && me.taken >= 2 && me.esc === 0 && me.t > 8 && rnd() < skill.defend * 0.12) {
+      this.lastPress = Btn.Dodge;
+      return { seq: 0, mx: 0, mz: 0, b: Btn.Dodge };
+    }
+
     // Notice a new attack or incoming projectile once, then decide whether to answer it.
     const shot = w.projectiles.find((p) => p.owner !== this.index && Math.hypot(p.x - me.x, p.z - me.z) < 3.5 + skill.react * 0.05);
     const move = foe.act === 'attack' ? MOVES[foe.char][foe.move] : null;

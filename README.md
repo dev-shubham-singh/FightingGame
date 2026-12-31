@@ -59,6 +59,8 @@ RT ultimate, Menu pause. Menus work with the D-pad, A and B. Press any button on
 - **Rounds:** VS CPU and online matches are best of 3. Energy carries over between rounds.
 - **Screen shake:** off by default; switch on in Settings.
 
+- **Combo protection:** the 4th hit in a string throws you clear and ends the combo. After 2 hits, press Dodge to break free
+  (once every 4 seconds).
 - **Combos:** light × 3; cancel a light hit into kick, heavy or an ability.
 - **Perfect dodge / parry:** dodge or block just before impact, then attack to counter.
 - **Guard break:** heavy attacks drain the yellow guard bar.

@@ -91,3 +91,38 @@ console.log('sim tests passed');
   assert(w2.fighters[1].hp === 1080 && w2.fighters[0].energy === 60);
   console.log('round tests passed');
 }
+
+// A player who never stops attacking cannot trap the other one.
+for (const c of ['raizen', 'kairu', 'marin', 'torvak', 'zephra', 'isfrin'] as const) {
+  const w = setup(c, 'kairu');
+  let streak = 0;
+  let worst = 0;
+  let free = 0;
+  const buttons = [Btn.Light, Btn.Kick, Btn.Light, Btn.S3, Btn.S2, Btn.Heavy];
+  for (let t = 0; t < 1200; t++) {
+    w.events = [];
+    w.fighters[0].energy = 100;
+    w.fighters[0].cd = [0, 0, 0, 0];
+    w.fighters[1].hp = 1000;
+    // Keep chasing the opponent.
+    const [a, b] = w.fighters;
+    const d = Math.hypot(b.x - a.x, b.z - a.z) || 1;
+    stepWorld(w, [{ seq: 0, mx: (b.x - a.x) / d, mz: (b.z - a.z) / d, b: t % 8 < 2 ? buttons[Math.floor(t / 8) % buttons.length]! : 0 }, inp()]);
+    free = ['idle', 'run'].includes(w.fighters[1].act) ? free + 1 : 0;
+    if (free >= 30) streak = 0;
+    streak += w.events.filter((e) => e.e === 'hit' && e.p === 0).length;
+    worst = Math.max(worst, streak);
+  }
+  assert(worst <= 4, `${c} combo is capped, got ${worst}`);
+}
+{
+  const w = setup();
+  let escaped = false;
+  for (let t = 0; t < 60; t++) {
+    w.events = [];
+    stepWorld(w, [inp(t % 12 === 0 ? Btn.Light : 0), inp(t > 8 && t % 4 === 0 ? Btn.Dodge : 0)]);
+    if (w.events.some((e) => e.e === 'dodge' && e.p === 1)) escaped = true;
+  }
+  assert(escaped && w.fighters[1].esc > 0, 'dodge breaks out of a combo');
+}
+console.log('combo protection tests passed');
